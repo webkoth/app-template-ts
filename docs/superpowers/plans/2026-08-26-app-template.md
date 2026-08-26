@@ -26,7 +26,8 @@
 
 | Файл | Ответственность |
 |---|---|
-| `lib/env.ts` | Zod-схема всех переменных окружения, падение при старте |
+| `lib/env-schema.ts` | Zod-схема окружения и чистый `parseEnv` |
+| `lib/env.ts` | разбор реального `process.env`, падение при старте |
 | `lib/db.ts` | единственная точка доступа к Prisma-клиенту |
 | `lib/form.ts` | тип `FormState` для server actions |
 | `lib/domain/money.ts` | целые копейки: формат и разбор ввода |
@@ -234,15 +235,26 @@ git commit -m "feat: тема и примитивы shadcn"
 Приложение обязано падать при старте и называть недостающую переменную, а не отдавать 500 на третьем экране.
 
 **Files:**
-- Create: `lib/env.ts`, `lib/env.test.ts`, `.env.example`
+- Create: `lib/env-schema.ts`, `lib/env-schema.test.ts`, `lib/env.ts`, `.env.example`
+
+Два модуля, а не один, по одной причине: `parseEnv` — чистая функция, а
+`env` — её вызов на реальном окружении, то есть побочный эффект при импорте.
+Держать их вместе значит требовать боевой `DATABASE_URL` для того, чтобы
+проверить разбор строки. Тест, которому нужна настроенная машина, — уже не
+unit-тест, и падает он не там, где сломано.
+
+- `lib/env-schema.ts` — схема и `parseEnv`. Ничего не читает, ничего не
+  запускает. Его и проверяют тесты.
+- `lib/env.ts` — единственное место, где читается `process.env`. Правило
+  «`process.env` в остальных модулях запрещён» относится к нему.
 
 - [ ] **Шаг 1: Написать падающий тест**
 
-`lib/env.test.ts`:
+`lib/env-schema.test.ts`:
 
 ```ts
 import { describe, expect, it } from "vitest"
-import { parseEnv } from "./env"
+import { parseEnv } from "./env-schema"
 
 const valid = {
   DATABASE_URL: "postgresql://u@localhost:5432/apptemplate_dev",
@@ -284,12 +296,12 @@ describe("parseEnv", () => {
 
 - [ ] **Шаг 2: Убедиться, что тест падает**
 
-Run: `npx vitest run lib/env.test.ts`
-Expected: FAIL, `Failed to resolve import "./env"`
+Run: `npx vitest run lib/env-schema.test.ts`
+Expected: FAIL, `Cannot find module './env-schema'`
 
-- [ ] **Шаг 3: Реализация**
+- [ ] **Шаг 3: Реализация схемы**
 
-`lib/env.ts`:
+`lib/env-schema.ts`:
 
 ```ts
 import { z } from "zod"
@@ -335,16 +347,34 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
       `Проверь .env — образец лежит в .env.example.`
   )
 }
+```
 
+- [ ] **Шаг 4: Реализация экземпляра**
+
+`lib/env.ts`:
+
+```ts
+import { parseEnv } from "./env-schema"
+
+export type { Env } from "./env-schema"
+
+/**
+ * Окружение приложения. Разбирается при импорте намеренно: приложение с
+ * недостающей переменной обязано не подняться совсем и сказать, чего не
+ * хватает, — а не отдать 500 на третьем экране, когда до неё дойдёт дело.
+ *
+ * Это единственное место в коде приложения, где читается process.env.
+ */
 export const env = parseEnv(process.env)
 ```
 
-- [ ] **Шаг 4: Убедиться, что тесты проходят**
+- [ ] **Шаг 5: Убедиться, что тесты проходят**
 
-Run: `npx vitest run lib/env.test.ts`
-Expected: PASS, 5 тестов
+Run: `npx vitest run lib/env-schema.test.ts`
+Expected: PASS, 5 тестов. Тесту не нужны никакие переменные окружения —
+он проверяет чистую функцию.
 
-- [ ] **Шаг 5: `.env.example`**
+- [ ] **Шаг 6: `.env.example`**
 
 ```bash
 # Локальная база разработки (настраивается при onboarding).
@@ -374,10 +404,10 @@ APP_BOOTSTRAP_PASSWORD=""
 APP_BOOTSTRAP_NAME="Владелец"
 ```
 
-- [ ] **Шаг 6: Коммит**
+- [ ] **Шаг 7: Коммит**
 
 ```bash
-git add lib/env.ts lib/env.test.ts .env.example
+git add lib/env-schema.ts lib/env-schema.test.ts lib/env.ts .env.example
 git commit -m "feat: валидация переменных окружения через Zod"
 ```
 
@@ -3604,6 +3634,14 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    # Переменные заданы на весь job, а не на шаг сборки: любой модуль,
+    # который импортирует lib/env.ts, требует их уже при импорте — а такой
+    # модуль однажды окажется в цепочке импортов теста.
+    env:
+      DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+      APP_ENV: local
+      APP_AUTH_SECRET: ci-build-secret-not-used-anywhere-real
+      COOKIE_SECURE: "false"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -3616,12 +3654,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run test
       - run: npm run build
-        env:
-          # Сборке нужна валидная схема окружения, но не живая база.
-          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
-          APP_ENV: local
-          APP_AUTH_SECRET: ci-build-secret-not-used-anywhere-real
-          COOKIE_SECURE: "false"
 ```
 
 - [ ] **Шаг 2: `.github/workflows/deploy.yml`**
