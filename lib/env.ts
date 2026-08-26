@@ -1,0 +1,41 @@
+import { z } from "zod"
+
+// Значений по умолчанию нет почти нигде намеренно: молча подставленный
+// секрет на новом контуре — это боевая система с общеизвестной подписью.
+
+const boolean = z.enum(["true", "false"]).transform((v) => v === "true")
+
+const schema = z
+  .object({
+    DATABASE_URL: z.string().min(1),
+    APP_ENV: z.enum(["local", "production"]).default("local"),
+    APP_AUTH_SECRET: z.string().min(32, "нужна строка не короче 32 символов"),
+    COOKIE_SECURE: boolean.default(false),
+    // База для e2e. Отдельная намеренно: тесты создают и меняют данные,
+    // и делать это в рабочей базе нельзя.
+    DATABASE_URL_E2E: z.string().optional(),
+    APP_BOOTSTRAP_LOGIN: z.string().optional(),
+    APP_BOOTSTRAP_PASSWORD: z.string().optional(),
+    APP_BOOTSTRAP_NAME: z.string().optional(),
+  })
+  .refine((e) => e.APP_ENV !== "production" || e.COOKIE_SECURE, {
+    path: ["COOKIE_SECURE"],
+    message:
+      "на боевом контуре кука сессии обязана быть Secure: контур под HTTPS",
+  })
+
+export type Env = z.infer<typeof schema>
+
+export function parseEnv(source: Record<string, string | undefined>): Env {
+  const parsed = schema.safeParse(source)
+  if (parsed.success) return parsed.data
+  const lines = parsed.error.issues.map(
+    (i) => `  ${i.path.join(".") || "(корень)"}: ${i.message}`
+  )
+  throw new Error(
+    `Переменные окружения заданы неверно:\n${lines.join("\n")}\n` +
+      `Проверь .env — образец лежит в .env.example.`
+  )
+}
+
+export const env = parseEnv(process.env)
