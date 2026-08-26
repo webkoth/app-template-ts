@@ -663,9 +663,19 @@ import { formatDate, formatDateTime, MOSCOW_TZ, toDateInputValue } from "./dates
 // на любом другом браузер и сервер совпали бы, и ошибка зоны прошла бы мимо.
 const late = new Date("2026-08-26T21:30:00.000Z")
 
+// 2025-12-31T21:30:00Z — это 1 января 2026 года 00:30 по Москве.
+// Здесь переезжают разом день, месяц и год: ошибка в сборке даты по частям
+// на любом другом моменте выглядела бы правильной.
+const newYear = new Date("2025-12-31T21:30:00.000Z")
+
 describe("formatDate", () => {
   it("показывает московскую дату, а не UTC", () => {
     expect(formatDate(late)).toBe("27.08.2026")
+  })
+
+  it("переводит год на границе Нового года по Москве", () => {
+    expect(formatDate(newYear)).toBe("01.01.2026")
+    expect(toDateInputValue(newYear)).toBe("2026-01-01")
   })
 })
 
@@ -678,6 +688,13 @@ describe("formatDateTime", () => {
 describe("toDateInputValue", () => {
   it("отдаёт московскую дату для <input type=date>", () => {
     expect(toDateInputValue(late)).toBe("2026-08-27")
+  })
+
+  // <input type="date"> при неверном формате молча показывает пустое поле.
+  // Тест ловит это здесь, а не в браузере через две задачи.
+  it("отдаёт ровно тот формат, который принимает поле ввода", () => {
+    expect(toDateInputValue(late)).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(toDateInputValue(newYear)).toMatch(/^\d{4}-\d{2}-\d{2}$/)
   })
 })
 
@@ -718,6 +735,14 @@ const dateTimeFmt = new Intl.DateTimeFormat("ru-RU", {
   minute: "2-digit",
 })
 
+// Локаль здесь не важна: значение собирается из частей, а не из её вывода.
+const isoParts = new Intl.DateTimeFormat("en-CA", {
+  timeZone: MOSCOW_TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+})
+
 /** «27.08.2026» по московскому времени. */
 export function formatDate(value: Date): string {
   return dateFmt.format(value)
@@ -728,22 +753,27 @@ export function formatDateTime(value: Date): string {
   return dateTimeFmt.format(value)
 }
 
-/** «2026-08-27» — значение для <input type="date">, тоже по Москве. */
+/**
+ * «2026-08-27» — значение для <input type="date">, тоже по Москве.
+ *
+ * Собирается из частей, а не из отформатированной строки. Приём «взять
+ * локаль en-CA, она выдаёт ISO» держится на совпадении: формат локали —
+ * не контракт, и однажды он поменяется. Цена ошибки тут выше обычной:
+ * <input type="date"> при неверном формате не ругается, а молча показывает
+ * пустое поле — искать причину будут в базе и в server action, а не здесь.
+ */
 export function toDateInputValue(value: Date): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: MOSCOW_TZ,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(value)
-  return parts
+  const parts = isoParts.formatToParts(value)
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? ""
+  return `${part("year")}-${part("month")}-${part("day")}`
 }
 ```
 
 - [ ] **Шаг 4: Убедиться, что тесты проходят**
 
 Run: `npx vitest run lib/domain/dates.test.ts`
-Expected: PASS, 4 теста
+Expected: PASS, 6 тестов
 
 - [ ] **Шаг 5: Коммит**
 
