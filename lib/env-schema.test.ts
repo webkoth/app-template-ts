@@ -36,4 +36,26 @@ describe("parseEnv", () => {
       parseEnv({ ...valid, APP_ENV: "production", COOKIE_SECURE: "false" })
     ).toThrow(/COOKIE_SECURE/)
   })
+
+  // Зеркало предыдущего теста. Без него перепутанный оператор в refine
+  // прошёл бы: правило запрещало бы и корректную защищённую куку тоже.
+  it("на боевом контуре пропускает защищённую куку", () => {
+    const env = parseEnv({
+      ...valid,
+      APP_ENV: "production",
+      COOKIE_SECURE: "true",
+    })
+    expect(env.COOKIE_SECURE).toBe(true)
+  })
+
+  it("без COOKIE_SECURE считает куку незащищённой", () => {
+    const { COOKIE_SECURE: _drop, ...rest } = valid
+    expect(parseEnv(rest).COOKIE_SECURE).toBe(false)
+  })
+
+  it("отклоняет строку подключения, не похожую на postgresql", () => {
+    expect(() => parseEnv({ ...valid, DATABASE_URL: "мойбоженька" })).toThrow(
+      /DATABASE_URL/
+    )
+  })
 })
