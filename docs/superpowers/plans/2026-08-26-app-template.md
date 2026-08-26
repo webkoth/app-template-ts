@@ -291,6 +291,28 @@ describe("parseEnv", () => {
       parseEnv({ ...valid, APP_ENV: "production", COOKIE_SECURE: "false" })
     ).toThrow(/COOKIE_SECURE/)
   })
+
+  // Зеркало предыдущего теста. Без него перепутанный оператор в refine
+  // прошёл бы: правило запрещало бы и корректную защищённую куку тоже.
+  it("на боевом контуре пропускает защищённую куку", () => {
+    const env = parseEnv({
+      ...valid,
+      APP_ENV: "production",
+      COOKIE_SECURE: "true",
+    })
+    expect(env.COOKIE_SECURE).toBe(true)
+  })
+
+  it("без COOKIE_SECURE считает куку незащищённой", () => {
+    const { COOKIE_SECURE: _drop, ...rest } = valid
+    expect(parseEnv(rest).COOKIE_SECURE).toBe(false)
+  })
+
+  it("отклоняет строку подключения, не похожую на postgresql", () => {
+    expect(() => parseEnv({ ...valid, DATABASE_URL: "мойбоженька" })).toThrow(
+      /DATABASE_URL/
+    )
+  })
 })
 ```
 
@@ -309,16 +331,24 @@ import { z } from "zod"
 // Значений по умолчанию нет почти нигде намеренно: молча подставленный
 // секрет на новом контуре — это боевая система с общеизвестной подписью.
 
+// Строковый boolean: в .env всё строки. Именно "true"/"false", а не 1/0 и
+// не yes/no — сообщение об ошибке обязано это сказать, иначе человек будет
+// перебирать написания.
 const boolean = z
-  .enum(["true", "false"])
+  .enum(["true", "false"], 'допустимо только "true" или "false"')
   .transform((v) => v === "true")
 
 const schema = z
   .object({
-    DATABASE_URL: z.string().min(1),
-    APP_ENV: z.enum(["local", "production"]).default("local"),
+    DATABASE_URL: z
+      .string("не задана")
+      .min(1, "не может быть пустой")
+      .regex(/^postgres(ql)?:\/\//, "должна начинаться с postgresql://"),
+    APP_ENV: z
+      .enum(["local", "production"], "допустимо только local или production")
+      .default("local"),
     APP_AUTH_SECRET: z
-      .string()
+      .string("не задана")
       .min(32, "нужна строка не короче 32 символов"),
     COOKIE_SECURE: boolean.default(false),
     // База для e2e. Отдельная намеренно: тесты создают и меняют данные,
@@ -358,6 +388,17 @@ import { parseEnv } from "./env-schema"
 
 export type { Env } from "./env-schema"
 
+// Next грузит .env сам, а standalone-скрипты под tsx (prisma/seed.ts) — нет.
+// Без этой строки сид падал бы с сообщением «проверь .env» при совершенно
+// исправном .env: файл на месте, просто не загружен в process.env.
+// Уже установленные переменные не перезаписываются, поэтому в CI, где .env
+// нет вовсе, значения из окружения workflow остаются в силе.
+try {
+  process.loadEnvFile()
+} catch {
+  // Файла нет — это норма в CI и на сервере, где переменные заданы иначе.
+}
+
 /**
  * Окружение приложения. Разбирается при импорте намеренно: приложение с
  * недостающей переменной обязано не подняться совсем и сказать, чего не
@@ -371,7 +412,7 @@ export const env = parseEnv(process.env)
 - [ ] **Шаг 5: Убедиться, что тесты проходят**
 
 Run: `npx vitest run lib/env-schema.test.ts`
-Expected: PASS, 5 тестов. Тесту не нужны никакие переменные окружения —
+Expected: PASS, 8 тестов. Тесту не нужны никакие переменные окружения —
 он проверяет чистую функцию.
 
 - [ ] **Шаг 6: `.env.example`**
@@ -2366,6 +2407,7 @@ git commit -m "feat: главная страница с плашкой окру�
 
 ```ts
 import { PrismaClient } from "@prisma/client"
+import { env } from "../lib/env"
 import { hashPassword } from "../lib/auth/password"
 import { CATEGORIES } from "../lib/domain/expenses"
 
@@ -2374,17 +2416,21 @@ import { CATEGORIES } from "../lib/domain/expenses"
 const prisma = new PrismaClient()
 
 async function main() {
-  const local = (process.env.APP_ENV ?? "local") === "local"
+  // Окружение — только через lib/env.ts, как и везде в проекте. Сид
+  // запускается отдельным процессом под tsx, и .env подхватывает тот же
+  // модуль: второй способ чтения окружения здесь означал бы, что правило
+  // «единственная точка» держится на честном слове.
+  const local = env.APP_ENV === "local"
 
-  const login = (process.env.APP_BOOTSTRAP_LOGIN ?? "owner").toLowerCase()
-  const password = process.env.APP_BOOTSTRAP_PASSWORD
+  const login = (env.APP_BOOTSTRAP_LOGIN ?? "owner").toLowerCase()
+  const password = env.APP_BOOTSTRAP_PASSWORD
   if (password) {
     await prisma.user.upsert({
       where: { login },
       update: {},
       create: {
         login,
-        name: process.env.APP_BOOTSTRAP_NAME ?? "Владелец",
+        name: env.APP_BOOTSTRAP_NAME ?? "Владелец",
         role: "admin",
         passwordHash: hashPassword(password),
       },
