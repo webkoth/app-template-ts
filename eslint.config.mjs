@@ -6,16 +6,6 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   {
-    // Vendor hook from shadcn registry (installed via `npx shadcn add sidebar`,
-    // file is not hand-edited — see CLAUDE.md). Upstream's SSR-safe pattern
-    // (compute initial value inside the effect body) trips the newer
-    // react-hooks/set-state-in-effect rule; disabled only for this exact file.
-    files: ["hooks/use-mobile.ts"],
-    rules: {
-      "react-hooks/set-state-in-effect": "off",
-    },
-  },
-  {
     // Цвета в приложении — только семантические токены темы (CLAUDE.md).
     // Правило держит запрет проверяемым: без него он живёт на дисциплине,
     // и сырая палитра уже дважды просачивалась в код.
@@ -30,13 +20,13 @@ const eslintConfig = defineConfig([
           selector:
             "Literal[value=/-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-[0-9]{2,3}/]",
           message:
-            "Сырая палитра Tailwind запрещена. Используй токены темы: success, warning, info, destructive, category-1…6, muted — карты классов в components/tones.ts.",
+            "Сырая палитра Tailwind запрещена. Используй семантические токены темы из app/globals.css: primary, secondary, muted, accent, destructive, success, warning, info, highlight и chart-1…5.",
         },
         {
           selector:
             "TemplateElement[value.cooked=/-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-[0-9]{2,3}/]",
           message:
-            "Сырая палитра Tailwind запрещена. Используй токены темы: success, warning, info, destructive, category-1…6, muted — карты классов в components/tones.ts.",
+            "Сырая палитра Tailwind запрещена. Используй семантические токены темы из app/globals.css: primary, secondary, muted, accent, destructive, success, warning, info, highlight и chart-1…5.",
         },
         {
           selector: "Literal[value=/(?:oklch|rgba?|hsla?)\\(/]",
