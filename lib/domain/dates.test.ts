@@ -3,6 +3,7 @@ import {
   formatDate,
   formatDateTime,
   MOSCOW_TZ,
+  parseDateInputValue,
   toDateInputValue,
 } from "./dates"
 
@@ -43,6 +44,46 @@ describe("toDateInputValue", () => {
   it("отдаёт ровно тот формат, который принимает поле ввода", () => {
     expect(toDateInputValue(late)).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     expect(toDateInputValue(newYear)).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  })
+})
+
+describe("parseDateInputValue", () => {
+  it("читает то, что отдал toDateInputValue", () => {
+    const back = parseDateInputValue(toDateInputValue(late))
+    expect(back).not.toBeNull()
+    expect(toDateInputValue(back!)).toBe("2026-08-27")
+  })
+
+  // 31 февраля движок не бракует, а тихо переносит на 3 марта. Без сверки
+  // обратным форматированием в базу легла бы дата, которую не вводили.
+  it("отклоняет несуществующую дату, а не переносит её молча", () => {
+    expect(parseDateInputValue("2026-02-31")).toBeNull()
+    expect(parseDateInputValue("2026-13-01")).toBeNull()
+  })
+
+  it("отклоняет мусор и неполный формат", () => {
+    expect(parseDateInputValue("")).toBeNull()
+    expect(parseDateInputValue("не дата")).toBeNull()
+    expect(parseDateInputValue("2026-8-7")).toBeNull()
+  })
+
+  it("держит день при показе по Москве, а не съезжает на сутки", () => {
+    expect(toDateInputValue(parseDateInputValue("2026-01-01")!)).toBe(
+      "2026-01-01"
+    )
+    expect(formatDate(parseDateInputValue("2026-01-01")!)).toBe("01.01.2026")
+  })
+})
+
+// Контракт на громкий отказ: Intl бросает на невалидной дате, а не
+// возвращает строку «Invalid Date». Тест фиксирует это на случай, если
+// форматирование однажды перепишут.
+describe("невалидная дата", () => {
+  it("роняет форматирование, а не показывает мусор", () => {
+    const bad = new Date("не дата")
+    expect(() => formatDate(bad)).toThrow()
+    expect(() => formatDateTime(bad)).toThrow()
+    expect(() => toDateInputValue(bad)).toThrow()
   })
 })
 
