@@ -465,7 +465,7 @@ git commit -m "feat: валидация переменных окружения 
 
 ```ts
 import { describe, expect, it } from "vitest"
-import { formatMoney, parseMoneyToMinor } from "./money"
+import { MAX_AMOUNT_MINOR, formatMoney, parseMoneyToMinor } from "./money"
 
 // Неразрывные пробелы записаны escape-последовательностью намеренно.
 // Внутри строки они неотличимы от обычных, и разница вылезала бы падением
@@ -526,6 +526,12 @@ describe("parseMoneyToMinor", () => {
     expect(parseMoneyToMinor("много")).toBeNull()
     expect(parseMoneyToMinor("12,345")).toBeNull()
   })
+
+  // Разбор сам границу не проверяет — это дело того, кто пишет в базу.
+  // Тест фиксирует, что предел не разъехался со значением int4.
+  it("разбирает предельную для колонки Int сумму без потерь", () => {
+    expect(parseMoneyToMinor("21474836,47")).toBe(MAX_AMOUNT_MINOR)
+  })
 })
 ```
 
@@ -541,6 +547,17 @@ Expected: FAIL, `Failed to resolve import "./money"`
 ```ts
 // Деньги в проекте — всегда целые копейки. Float для денег запрещён:
 // 0.1 + 0.2 в двоичной дроби не равно 0.3, и расхождение копится по строкам.
+
+/**
+ * Предел суммы, которую можно положить в колонку типа Int: PostgreSQL int4,
+ * 2 147 483 647 копеек — примерно 21,47 млн ₽.
+ *
+ * Модуль сам ничего не отвергает по этой границе: разбор строки и правила
+ * хранения — разные вещи, и функция разбора не должна знать про схему базы.
+ * Константа живёт здесь, чтобы проверку не пришлось писать числом в каждом
+ * server action, где её однажды напишут неправильно.
+ */
+export const MAX_AMOUNT_MINOR = 2_147_483_647
 
 /** Показ суммы в копейках: 123456 → «1 234,56 ₽». */
 export function formatMoney(amountMinor: number): string {
@@ -577,7 +594,7 @@ export function parseMoneyToMinor(input: string): number | null {
 - [ ] **Шаг 4: Убедиться, что тесты проходят**
 
 Run: `npx vitest run lib/domain/money.test.ts`
-Expected: PASS, 11 тестов
+Expected: PASS, 12 тестов
 
 - [ ] **Шаг 5: Коммит**
 
@@ -1951,7 +1968,11 @@ import { prisma } from "@/lib/db"
 import type { FormState } from "@/lib/form"
 import { requireRole } from "@/lib/auth/session"
 import { writeAudit } from "@/lib/auth/audit"
-import { parseMoneyToMinor } from "@/lib/domain/money"
+import {
+  MAX_AMOUNT_MINOR,
+  formatMoney,
+  parseMoneyToMinor,
+} from "@/lib/domain/money"
 import { CATEGORIES } from "@/lib/domain/expenses"
 
 // Деньги приходят строкой из формы. Разбор — только parseMoneyToMinor:
@@ -1982,6 +2003,13 @@ export async function createExpense(
   const amountMinor = parseMoneyToMinor(parsed.data.amount)
   if (amountMinor === null) return { error: "Сумма не похожа на число" }
   if (amountMinor <= 0) return { error: "Сумма должна быть больше нуля" }
+  // Граница не выдумана: amountMinor хранится как Int, а это int4 в
+  // PostgreSQL — 2 147 483 647 копеек. Без этой проверки сумма прошла бы
+  // разбор и упала в базе ошибкой драйвера, которую специалисту читать
+  // нечем. Нужны суммы больше — это BigInt в схеме, отдельное решение.
+  if (amountMinor > MAX_AMOUNT_MINOR) {
+    return { error: `Сумма больше предельной (${formatMoney(MAX_AMOUNT_MINOR)})` }
+  }
 
   const expense = await prisma.expense.create({
     data: {
@@ -2852,6 +2880,12 @@ git commit -m "test: e2e-смоук входа, прав и образцовой
 - Деньги — всегда целые копейки (`amountMinor: Int`). Форматирование только
   `formatMoney`, разбор пользовательского ввода только `parseMoneyToMinor`
   (оба из `lib/domain/money.ts`). Никаких float для денег.
+- Колонка `Int` — это `int4` в PostgreSQL: предел `MAX_AMOUNT_MINOR`,
+  примерно 21,47 млн ₽. Server action, принимающий сумму, обязан проверить
+  её по этой константе и вернуть ошибку формы. Без проверки сумма проходит
+  разбор и падает в базе ошибкой драйвера, которую специалисту читать нечем.
+  Нужны суммы больше — это `BigInt` в схеме и отдельное решение владельца;
+  `BigInt` нельзя передавать в клиентские компоненты, форматируй на сервере.
 
 ## Доступ и безопасность
 
