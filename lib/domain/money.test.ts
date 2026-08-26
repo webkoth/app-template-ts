@@ -29,6 +29,20 @@ describe("formatMoney", () => {
   it("группирует разряды в больших суммах", () => {
     expect(formatMoney(123456789)).toBe(`1${NB}234${NB}567,89${NB}₽`)
   })
+
+  it("группирует разряды и у отрицательных", () => {
+    expect(formatMoney(-123456789)).toBe(`-1${NB}234${NB}567,89${NB}₽`)
+  })
+
+  // Модуль существует ради того, чтобы деньги не касались float. Без этой
+  // проверки formatMoney(100.9) вернул бы «1,0.9000000000000057 ₽» — мусор
+  // в таблице вместо ошибки в момент, когда его создали.
+  it("отказывается форматировать нецелое, а не показывает мусор", () => {
+    expect(() => formatMoney(12.5)).toThrow(/целые копейки/)
+    expect(() => formatMoney(100.9)).toThrow(/целые копейки/)
+    expect(() => formatMoney(NaN)).toThrow(/целые копейки/)
+    expect(() => formatMoney(Infinity)).toThrow(/целые копейки/)
+  })
 })
 
 describe("parseMoneyToMinor", () => {
@@ -59,6 +73,15 @@ describe("parseMoneyToMinor", () => {
     expect(parseMoneyToMinor("")).toBeNull()
     expect(parseMoneyToMinor("много")).toBeNull()
     expect(parseMoneyToMinor("12,345")).toBeNull()
+  })
+
+  it("не принимает ведущий плюс", () => {
+    expect(parseMoneyToMinor("+12,34")).toBeNull()
+  })
+
+  it("не принимает несколько разделителей", () => {
+    expect(parseMoneyToMinor("1.234,56")).toBeNull()
+    expect(parseMoneyToMinor("12,34,56")).toBeNull()
   })
 
   // Разбор сам границу не проверяет — это дело того, кто пишет в базу.

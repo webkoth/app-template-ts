@@ -12,8 +12,22 @@
  */
 export const MAX_AMOUNT_MINOR = 2_147_483_647
 
-/** Показ суммы в копейках: 123456 → «1 234,56 ₽». */
+/**
+ * Показ суммы в копейках: 123456 → «1 234,56 ₽» с неразрывными пробелами.
+ *
+ * Бросает на нецелом входе намеренно. Это не пользовательский ввод — для
+ * него есть parseMoneyToMinor, — а ошибка в коде: где-то деньги посчитали
+ * в рублях с дробью. Без проверки двоичная дробь утекает прямо в таблицу:
+ * formatMoney(100.9) дал бы «1,0.9000000000000057 ₽», и заметили бы это
+ * не скоро. Громкое падение в момент ошибки дешевле тихого мусора в отчёте.
+ */
 export function formatMoney(amountMinor: number): string {
+  if (!Number.isInteger(amountMinor)) {
+    throw new Error(
+      `formatMoney ожидает целые копейки, получено ${amountMinor}. ` +
+        `Пользовательский ввод разбирай через parseMoneyToMinor.`
+    )
+  }
   const sign = amountMinor < 0 ? "-" : ""
   const abs = Math.abs(amountMinor)
   const rubles = Math.trunc(abs / 100)
@@ -22,6 +36,9 @@ export function formatMoney(amountMinor: number): string {
   // по разным строкам при переносе. Записан escape-последовательностью —
   // невидимый символ в исходнике однажды заменят на обычный, не заметив.
   const NB = "\u00A0"
+  // Вставляет разделитель перед каждой группой из трёх цифр, считая справа,
+  // и никогда в начале числа: \B запрещает границу слова, а lookahead
+  // требует, чтобы дальше шло кратное трём количество цифр.
   const grouped = rubles.toString().replace(/\B(?=(\d{3})+(?!\d))/g, NB)
   return `${sign}${grouped},${kopecks.toString().padStart(2, "0")}${NB}₽`
 }
