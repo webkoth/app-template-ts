@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { parseEnv } from "./env"
+import { parseEnv } from "./env-schema"
 
 const valid = {
   DATABASE_URL: "postgresql://u@localhost:5432/apptemplate_dev",
