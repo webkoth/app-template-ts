@@ -1091,14 +1091,20 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const claims = verifySessionToken(token, env.APP_AUTH_SECRET)
   if (!claims) return null
 
-  const user = await prisma.user.findUnique({ where: { id: claims.sub } })
+  // Токен несёт логин, а не идентификатор: роль и статус читаются из БД
+  // на каждом запросе, поэтому смена роли и отключение действуют сразу.
+  const user = await prisma.user.findUnique({ where: { login: claims.login } })
   if (!user || user.status !== "active") return null
 
   // Отзыв сессий: подпись у отозванной куки остаётся верной, поэтому
   // проверка обязана быть здесь, а не в гейте.
+  //
+  // issuedAt уже в миллисекундах — умножать не на что. Лишнее ×1000 сделало
+  // бы условие невыполнимым при любых данных, и отключение учётной записи
+  // перестало бы выгонять, продолжая выглядеть сделанным.
   if (
     user.sessionsValidFrom &&
-    claims.iat * 1000 < user.sessionsValidFrom.getTime()
+    claims.issuedAt < user.sessionsValidFrom.getTime()
   ) {
     return null
   }
@@ -1119,7 +1125,9 @@ export async function requireRole(min: Role): Promise<SessionUser> {
 }
 ```
 
-Если `SessionClaims` в перенесённом `token.ts` называет поля иначе, чем `sub` и `iat`, — привести обращения выше к тем именам, а не переписывать `token.ts`.
+Сигнатуры сверены с реальным `lib/auth/token.ts` после задачи 7:
+`SessionClaims` — это `{ login: string; rescue: boolean; issuedAt: number }`,
+где `issuedAt` в миллисекундах. Полей `sub` и `iat` там нет.
 
 - [ ] **Шаг 2: `lib/auth/audit.ts`**
 
@@ -1401,14 +1409,14 @@ git commit -m "feat: оболочка приложения — лейаут, н�
 ```ts
 "use server"
 
+import { headers } from "next/headers"
 import { redirect } from "next/navigation"
 import { z } from "zod"
 import { prisma } from "@/lib/db"
 import type { FormState } from "@/lib/form"
 import { verifyPassword, hashPassword } from "@/lib/auth/password"
-import { createSessionToken } from "@/lib/auth/token"
 import { setSessionCookie, clearSessionCookie } from "@/lib/auth/cookie"
-import { BY_LOGIN, createLimiter } from "@/lib/auth/rate-limit"
+import { BY_ADDRESS, BY_LOGIN, createLimiter } from "@/lib/auth/rate-limit"
 import { writeAudit } from "@/lib/auth/audit"
 import { env } from "@/lib/env"
 
@@ -1417,16 +1425,45 @@ const schema = z.object({
   password: z.string().min(1, "Укажи пароль"),
 })
 
-const limiter = createLimiter(BY_LOGIN)
+// Два счётчика, а не один. По логину строго — не дать подобрать пароль
+// конкретному человеку. По адресу мягко — за одним адресом стоит NAT, и
+// жёсткий порог оставил бы без входа весь офис из-за чужих опечаток.
+const byLogin = createLimiter(BY_LOGIN)
+const byAddress = createLimiter(BY_ADDRESS)
 
 // Один текст на «нет такого логина» и «неверный пароль». Разные тексты
 // подсказывают подбирающему, какие логины существуют.
 const REFUSED = "Неверный логин или пароль"
 
+// Отказ занимает не меньше этого времени. Без выравнивания время ответа
+// само выдаёт, существует ли логин: на существующем считается scrypt
+// (десятки миллисекунд), на несуществующем происходит ранний выход.
+const REJECT_DELAY_MS = 400
+
+function minutes(ms: number): number {
+  return Math.max(1, Math.ceil(ms / 60_000))
+}
+
+/** Отказ с выровненным временем ответа. */
+async function refuse(started: number, message: string): Promise<FormState> {
+  const spent = Date.now() - started
+  if (spent < REJECT_DELAY_MS) {
+    await new Promise((done) => setTimeout(done, REJECT_DELAY_MS - spent))
+  }
+  return { error: message }
+}
+
+/** Адрес клиента из заголовка, который проставляет nginx. */
+async function clientAddress(): Promise<string> {
+  const forwarded = (await headers()).get("x-forwarded-for")
+  return forwarded?.split(",")[0]?.trim() || "unknown"
+}
+
 export async function login(
   _prev: FormState,
   formData: FormData
 ): Promise<FormState> {
+  const started = Date.now()
   const parsed = schema.safeParse({
     login: formData.get("login"),
     password: formData.get("password"),
@@ -1436,9 +1473,14 @@ export async function login(
   }
 
   const login = parsed.data.login.toLowerCase()
+  const address = await clientAddress()
 
-  if (!limiter.allow(login)) {
-    return { error: "Слишком много попыток. Подожди немного и попробуй снова" }
+  const wait = Math.max(byLogin.retryAfter(login), byAddress.retryAfter(address))
+  if (wait > 0) {
+    return refuse(
+      started,
+      `Слишком много попыток. Попробуй через ${minutes(wait)} мин.`
+    )
   }
 
   await bootstrapOwnerIfEmpty()
@@ -1450,17 +1492,20 @@ export async function login(
     !user.passwordHash ||
     !verifyPassword(parsed.data.password, user.passwordHash)
   ) {
-    limiter.fail(login)
-    return { error: REFUSED }
+    byLogin.fail(login)
+    byAddress.fail(address)
+    return refuse(started, REFUSED)
   }
 
-  limiter.reset(login)
+  byLogin.reset(login)
+  byAddress.reset(address)
   await prisma.user.update({
     where: { id: user.id },
     data: { lastLoginAt: new Date() },
   })
-  const token = createSessionToken(user.id, env.APP_AUTH_SECRET)
-  await setSessionCookie(token)
+  // setSessionCookie сама собирает и подписывает токен: место, где решается
+  // срок жизни и флаги куки, в проекте ровно одно.
+  await setSessionCookie(user.login, env.APP_AUTH_SECRET)
   await writeAudit(user.login, "login", "User", user.id)
   redirect("/")
 }
@@ -1490,7 +1535,10 @@ async function bootstrapOwnerIfEmpty(): Promise<void> {
 }
 ```
 
-Сигнатуры `createSessionToken` и `limiter` брать из перенесённых модулей (`lib/auth/token.ts`, `lib/auth/rate-limit.ts`). Если методы лимитера называются иначе — использовать их имена, модуль не переписывать.
+Сигнатуры сверены с реальными модулями после задачи 7:
+`setSessionCookie(login, secret, rescue = false)` сама собирает токен;
+у `Limiter` методы `retryAfter(key)` (миллисекунды до разблокировки, 0 —
+пускаем), `fail(key)`, `reset(key)`, `size()`. Метода `allow` там нет.
 
 - [ ] **Шаг 2: `app/login/login-form.tsx`**
 
@@ -1601,7 +1649,7 @@ import { z } from "zod"
 import { prisma } from "@/lib/db"
 import type { FormState } from "@/lib/form"
 import { requireRole } from "@/lib/auth/session"
-import { hashPassword } from "@/lib/auth/password"
+import { hashPassword, validatePassword } from "@/lib/auth/password"
 import { writeAudit } from "@/lib/auth/audit"
 import { ROLES } from "@/lib/domain/roles"
 
@@ -1614,7 +1662,7 @@ const createSchema = z.object({
     .regex(/^[a-z0-9._-]+$/, "Логин — латиница, цифры, точка, дефис, подчёркивание"),
   name: z.string().trim().min(1, "Укажи имя"),
   role: z.enum(ROLES),
-  password: z.string().min(8, "Пароль короче восьми символов"),
+  password: z.string(),
 })
 
 export async function createUser(
@@ -1629,6 +1677,12 @@ export async function createUser(
     password: formData.get("password"),
   })
   if (!parsed.success) return { error: parsed.error.issues[0].message }
+
+  // Политика пароля — из lib/auth/password.ts, а не длиной в схеме Zod.
+  // Иначе правило «пароль из одних цифр не годится» существовало бы только
+  // в модуле, а форма, которая заводит учётные записи, его не применяла бы.
+  const passwordError = validatePassword(parsed.data.password)
+  if (passwordError) return { error: passwordError }
 
   const exists = await prisma.user.findUnique({
     where: { login: parsed.data.login },
@@ -2902,6 +2956,26 @@ test("отключение учётной записи выгоняет из у�
 
   await page.goto("/expenses")
   await expect(page).toHaveURL(/\/login/)
+})
+
+// Ограничение попыток обязано быть заметным снаружи, иначе однажды его
+// отключат правкой конфигурации и никто не узнает.
+test("после серии неудач вход временно закрывается", async ({ page }) => {
+  const victim = await makeUser("viewer")
+  await page.goto("/login")
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await page.getByLabel("Логин").fill(victim.login)
+    await page.getByLabel("Пароль").fill(`не тот пароль ${attempt}`)
+    await page.getByRole("button", { name: "Войти" }).click()
+    await expect(page.getByRole("alert")).toBeVisible()
+  }
+  await expect(page.getByRole("alert")).toHaveText(/Слишком много попыток/)
+
+  // Даже верный пароль теперь не пускает — блокировка про логин, а не про
+  // конкретную попытку.
+  await page.getByLabel("Пароль").fill(victim.password)
+  await page.getByRole("button", { name: "Войти" }).click()
+  await expect(page.getByRole("alert")).toHaveText(/Слишком много попыток/)
 })
 
 test("не-admin не открывает журнал и пользователей", async ({ page }) => {
