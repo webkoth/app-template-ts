@@ -1,0 +1,66 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  viewer
+  editor
+  admin
+}
+
+enum UserStatus {
+  active
+  disabled
+}
+
+// Учётные записи приложения. Вход только собственный: basic auth нет.
+model User {
+  id                String     @id @default(cuid())
+  login             String     @unique
+  name              String
+  role              Role
+  // scrypt$<N>$<salt_hex>$<hash_hex>; null = вход невозможен
+  passwordHash      String?
+  status            UserStatus @default(active)
+  lastLoginAt       DateTime?  @db.Timestamptz(3)
+  createdAt         DateTime   @default(now()) @db.Timestamptz(3)
+  // Сессии, выданные раньше этой отметки, недействительны. null = не отзывались.
+  sessionsValidFrom DateTime?  @db.Timestamptz(3)
+
+  @@map("users")
+}
+
+// Журнал аудита: пишется при каждой мутации данных.
+model AuditLog {
+  id       String   @id @default(cuid())
+  ts       DateTime @default(now()) @db.Timestamptz(3)
+  actor    String
+  action   String
+  entity   String
+  entityId String
+  detail   String   @default("")
+
+  @@index([ts])
+  @@map("audit_log")
+}
+
+// ОБРАЗЕЦ. Показывает все паттерны проекта разом: server action с FormState
+// и Zod, деньги целыми копейками, даты Timestamptz, проверку роли, аудит,
+// чистый расчёт в lib/domain. Удаляется, когда появляется первая настоящая
+// фича — строка в CHECKLIST.md об этом говорит.
+model Expense {
+  id          String   @id @default(cuid())
+  date        DateTime @db.Timestamptz(3)
+  title       String
+  amountMinor Int
+  category    String
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([date])
+  @@map("expenses")
+}
