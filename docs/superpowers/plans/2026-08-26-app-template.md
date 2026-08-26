@@ -887,6 +887,9 @@ model User {
   role              Role
   // scrypt$<N>$<salt_hex>$<hash_hex>; null = вход невозможен
   passwordHash      String?
+  // Отключение учётной записи: вход закрыт, данные и журнал остаются.
+  // Удаления пользователей в приложении нет намеренно — удалённый автор
+  // записи в журнале аудита превратил бы историю в набор осиротевших строк.
   status            UserStatus @default(active)
   lastLoginAt       DateTime?  @db.Timestamptz(3)
   createdAt         DateTime   @default(now()) @db.Timestamptz(3)
@@ -900,6 +903,10 @@ model User {
 model AuditLog {
   id       String   @id @default(cuid())
   ts       DateTime @default(now()) @db.Timestamptz(3)
+  // Логин строкой, а не связь с User: журнал обязан пережить учётную запись.
+  // Это работает, пока логин не переименовывают и учётки не удаляют —
+  // ни того, ни другого в приложении нет. Появится переименование логина —
+  // journal разъедется с реальностью, и это надо будет решать здесь.
   actor    String
   action   String
   entity   String
@@ -919,6 +926,9 @@ model Expense {
   date        DateTime @db.Timestamptz(3)
   title       String
   amountMinor Int
+  // Строка, а не enum базы: список категорий живёт в lib/domain/expenses.ts
+  // и проверяется схемой Zod на записи. Синхронизация только ручная —
+  // переименуют категорию в коде, старые строки останутся с прежней.
   category    String
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
 
@@ -1559,7 +1569,7 @@ git commit -m "feat: вход по логину с ограничением по
 ### Задача 11: Учётные записи и роли
 
 **Files:**
-- Create: `lib/domain/roles.ts`, `app/users/page.tsx`, `app/users/actions.ts`, `app/users/user-form.tsx`, `app/users/role-cell.tsx`
+- Create: `lib/domain/roles.ts`, `app/users/page.tsx`, `app/users/actions.ts`, `app/users/user-form.tsx`, `app/users/role-cell.tsx`, `app/users/status-cell.tsx`
 
 - [ ] **Шаг 1: `lib/domain/roles.ts`**
 
@@ -1637,6 +1647,11 @@ const roleSchema = z.object({
   role: z.enum(ROLES),
 })
 
+const statusSchema = z.object({
+  id: z.string().min(1),
+  status: z.enum(["active", "disabled"]),
+})
+
 export async function changeRole(
   _prev: FormState,
   formData: FormData
@@ -1659,6 +1674,43 @@ export async function changeRole(
   await writeAudit(actor.login, "change-role", "User", user.id, `→ ${user.role}`)
   revalidatePath("/users")
   return { success: "Роль изменена" }
+}
+
+export async function changeStatus(
+  _prev: FormState,
+  formData: FormData
+): Promise<FormState> {
+  const actor = await requireRole("admin")
+  const parsed = statusSchema.safeParse({
+    id: formData.get("id"),
+    status: formData.get("status"),
+  })
+  if (!parsed.success) return { error: "Неверные данные" }
+
+  if (parsed.data.id === actor.id && parsed.data.status === "disabled") {
+    return { error: "Нельзя отключить самого себя" }
+  }
+
+  const disabling = parsed.data.status === "disabled"
+  const user = await prisma.user.update({
+    where: { id: parsed.data.id },
+    data: {
+      status: parsed.data.status,
+      // Отключение обязано выгонять немедленно. Без этой отметки человек
+      // с уже выданной кукой продолжал бы работать до её истечения — то
+      // есть отключение выглядело бы сделанным, ничего не сделав.
+      // sessionsValidFrom проверяет getSessionUser при каждом запросе.
+      sessionsValidFrom: disabling ? new Date() : undefined,
+    },
+  })
+  await writeAudit(
+    actor.login,
+    disabling ? "disable" : "enable",
+    "User",
+    user.id
+  )
+  revalidatePath("/users")
+  return { success: disabling ? "Учётная запись отключена" : "Доступ возвращён" }
 }
 ```
 
@@ -1794,14 +1846,54 @@ export function RoleCell({ id, role }: { id: string; role: string }) {
 }
 ```
 
-- [ ] **Шаг 5: `app/users/page.tsx`**
+- [ ] **Шаг 5: `app/users/status-cell.tsx`**
+
+Без этого экрана `status` и `sessionsValidFrom` в схеме остаются
+недостижимыми: бейдж их показывает, а выставить нечем. Отключить
+уволившегося было бы можно только через `psql`.
+
+```tsx
+"use client"
+
+import { useActionState } from "react"
+import { changeStatus } from "./actions"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import type { FormState } from "@/lib/form"
+
+export function StatusCell({ id, status }: { id: string; status: string }) {
+  const [state, action, pending] = useActionState<FormState, FormData>(
+    changeStatus,
+    null
+  )
+  const active = status === "active"
+  return (
+    <form action={action} className="flex items-center gap-2">
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="status" value={active ? "disabled" : "active"} />
+      <Badge variant={active ? "secondary" : "outline"}>
+        {active ? "активна" : "отключена"}
+      </Badge>
+      <Button type="submit" variant="ghost" size="sm" disabled={pending}>
+        {active ? "Отключить" : "Вернуть доступ"}
+      </Button>
+      {state?.error ? (
+        <span role="alert" className="text-sm text-destructive">
+          {state.error}
+        </span>
+      ) : null}
+    </form>
+  )
+}
+```
+
+- [ ] **Шаг 6: `app/users/page.tsx`**
 
 ```tsx
 import { prisma } from "@/lib/db"
 import { requireRole } from "@/lib/auth/session"
 import { formatDateTime } from "@/lib/domain/dates"
 import { PageMain } from "@/components/page-main"
-import { Badge } from "@/components/ui/badge"
 import {
   Table,
   TableBody,
@@ -1811,6 +1903,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { RoleCell } from "./role-cell"
+import { StatusCell } from "./status-cell"
 import { UserForm } from "./user-form"
 
 export default async function UsersPage() {
@@ -1839,9 +1932,7 @@ export default async function UsersPage() {
               <TableCell>{u.login}</TableCell>
               <TableCell>{u.name}</TableCell>
               <TableCell>
-                <Badge variant={u.status === "active" ? "secondary" : "outline"}>
-                  {u.status === "active" ? "активна" : "отключена"}
-                </Badge>
+                <StatusCell id={u.id} status={u.status} />
               </TableCell>
               <TableCell>
                 <RoleCell id={u.id} role={u.role} />
@@ -1858,12 +1949,12 @@ export default async function UsersPage() {
 }
 ```
 
-- [ ] **Шаг 6: Проверка**
+- [ ] **Шаг 7: Проверка**
 
 Run: `npm run typecheck && npm run lint`
 Expected: PASS
 
-- [ ] **Шаг 7: Коммит**
+- [ ] **Шаг 8: Коммит**
 
 ```bash
 git add lib/domain/roles.ts app/users
@@ -2715,6 +2806,7 @@ cp /Users/minas/projects/it.infrastructure/scripts/prepare-e2e-db.mjs scripts/
 - [ ] **Шаг 3: `tests/e2e/helpers.ts`**
 
 ```ts
+import { expect, type Page } from "@playwright/test"
 import { PrismaClient } from "@prisma/client"
 import { hashPassword } from "../../lib/auth/password"
 import { e2eDatabaseUrl } from "./db-url"
@@ -2742,6 +2834,15 @@ export async function makeUser(
   return { login, password }
 }
 
+/** Вход через форму. Нужен почти каждому сценарию — держим в одном месте. */
+export async function signIn(page: Page, login: string, password: string) {
+  await page.goto("/login")
+  await page.getByLabel("Логин").fill(login)
+  await page.getByLabel("Пароль").fill(password)
+  await page.getByRole("button", { name: "Войти" }).click()
+  await expect(page).toHaveURL("/")
+}
+
 export { prisma }
 ```
 
@@ -2749,7 +2850,7 @@ export { prisma }
 
 ```ts
 import { expect, test } from "@playwright/test"
-import { makeUser } from "./helpers"
+import { makeUser, prisma, signIn } from "./helpers"
 
 test("неавторизованного перебрасывает на вход", async ({ page }) => {
   await page.goto("/expenses")
@@ -2777,6 +2878,25 @@ test("неверный пароль не пускает и не выдаёт, е
   await expect(page.getByRole("alert")).toHaveText("Неверный логин или пароль")
 })
 
+// Отзыв сессии проверяется getSessionUser при каждом запросе. Без этого
+// теста отметка sessionsValidFrom могла бы перестать работать незаметно:
+// отключение выглядело бы сделанным, а человек продолжал бы работать.
+test("отключение учётной записи выгоняет из уже открытой сессии", async ({
+  page,
+}) => {
+  const victim = await makeUser("editor")
+  await signIn(page, victim.login, victim.password)
+  await expect(page).toHaveURL("/")
+
+  await prisma.user.update({
+    where: { login: victim.login },
+    data: { status: "disabled", sessionsValidFrom: new Date() },
+  })
+
+  await page.goto("/expenses")
+  await expect(page).toHaveURL(/\/login/)
+})
+
 test("не-admin не открывает журнал и пользователей", async ({ page }) => {
   const user = await makeUser("editor")
   await page.goto("/login")
@@ -2795,16 +2915,8 @@ test("не-admin не открывает журнал и пользовател�
 - [ ] **Шаг 5: `tests/e2e/expenses.spec.ts`**
 
 ```ts
-import { expect, test, type Page } from "@playwright/test"
-import { makeUser, prisma } from "./helpers"
-
-async function signIn(page: Page, login: string, password: string) {
-  await page.goto("/login")
-  await page.getByLabel("Логин").fill(login)
-  await page.getByLabel("Пароль").fill(password)
-  await page.getByRole("button", { name: "Войти" }).click()
-  await expect(page).toHaveURL("/")
-}
+import { expect, test } from "@playwright/test"
+import { makeUser, prisma, signIn } from "./helpers"
 
 test("editor заводит расход, и он попадает в журнал аудита", async ({ page }) => {
   const user = await makeUser("editor")
