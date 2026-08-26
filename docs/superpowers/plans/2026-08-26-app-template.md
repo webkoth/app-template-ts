@@ -467,18 +467,33 @@ git commit -m "feat: валидация переменных окружения 
 import { describe, expect, it } from "vitest"
 import { formatMoney, parseMoneyToMinor } from "./money"
 
+// Неразрывные пробелы записаны escape-последовательностью намеренно.
+// Внутри строки они неотличимы от обычных, и разница вылезала бы падением
+// теста, которое чинят «на глаз» — заменой на обычный пробел. После такой
+// починки число разъезжается по строкам при переносе: «1» в конце одной,
+// «234,56 ₽» в начале следующей.
+const NB = "\u00A0"
+
 describe("formatMoney", () => {
   it("показывает копейки всегда", () => {
-    expect(formatMoney(123456)).toBe("1 234,56 ₽")
-    expect(formatMoney(100)).toBe("1,00 ₽")
+    expect(formatMoney(123456)).toBe(`1${NB}234,56${NB}₽`)
+    expect(formatMoney(100)).toBe(`1,00${NB}₽`)
+  })
+
+  it("разделяет разряды неразрывным пробелом, а не обычным", () => {
+    expect(formatMoney(123456)).not.toContain(" ")
   })
 
   it("показывает ноль", () => {
-    expect(formatMoney(0)).toBe("0,00 ₽")
+    expect(formatMoney(0)).toBe(`0,00${NB}₽`)
   })
 
   it("показывает отрицательные", () => {
-    expect(formatMoney(-4550)).toBe("-45,50 ₽")
+    expect(formatMoney(-4550)).toBe(`-45,50${NB}₽`)
+  })
+
+  it("группирует разряды в больших суммах", () => {
+    expect(formatMoney(123456789)).toBe(`1${NB}234${NB}567,89${NB}₽`)
   })
 })
 
@@ -492,9 +507,14 @@ describe("parseMoneyToMinor", () => {
     expect(parseMoneyToMinor("500")).toBe(50000)
   })
 
-  it("терпит пробелы и неразрывные пробелы разрядов", () => {
+  it("терпит и обычные, и неразрывные пробелы разрядов", () => {
     expect(parseMoneyToMinor("1 234,56")).toBe(123456)
-    expect(parseMoneyToMinor("1 234,56")).toBe(123456)
+    expect(parseMoneyToMinor(`1${NB}234,56`)).toBe(123456)
+  })
+
+  it("читает то, что вернул formatMoney, без знака валюты", () => {
+    const shown = formatMoney(123456).replace(`${NB}₽`, "")
+    expect(parseMoneyToMinor(shown)).toBe(123456)
   })
 
   it("дополняет одну цифру после разделителя до копеек", () => {
@@ -528,10 +548,12 @@ export function formatMoney(amountMinor: number): string {
   const abs = Math.abs(amountMinor)
   const rubles = Math.trunc(abs / 100)
   const kopecks = abs % 100
-  const grouped = rubles
-    .toString()
-    .replace(/\B(?=(\d{3})+(?!\d))/g, " ")
-  return `${sign}${grouped},${kopecks.toString().padStart(2, "0")} ₽`
+  // Неразрывный пробел, а не обычный: иначе «1» и «234,56 ₽» разъедутся
+  // по разным строкам при переносе. Записан escape-последовательностью —
+  // невидимый символ в исходнике однажды заменят на обычный, не заметив.
+  const NB = "\u00A0"
+  const grouped = rubles.toString().replace(/\B(?=(\d{3})+(?!\d))/g, NB)
+  return `${sign}${grouped},${kopecks.toString().padStart(2, "0")}${NB}₽`
 }
 
 /**
@@ -539,7 +561,9 @@ export function formatMoney(amountMinor: number): string {
  * вызывающий показывает ошибку формы, а не подставляет ноль.
  */
 export function parseMoneyToMinor(input: string): number | null {
-  const cleaned = input.replace(/[\s ]/g, "").replace(",", ".")
+  // \s в JavaScript покрывает и неразрывный пробел, и узкий неразрывный —
+  // отдельно их перечислять не нужно.
+  const cleaned = input.replace(/\s/g, "").replace(",", ".")
   if (cleaned === "") return null
   const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(cleaned)
   if (!match) return null
@@ -553,7 +577,7 @@ export function parseMoneyToMinor(input: string): number | null {
 - [ ] **Шаг 4: Убедиться, что тесты проходят**
 
 Run: `npx vitest run lib/domain/money.test.ts`
-Expected: PASS, 9 тестов
+Expected: PASS, 11 тестов
 
 - [ ] **Шаг 5: Коммит**
 
