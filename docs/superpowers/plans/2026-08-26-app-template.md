@@ -656,7 +656,13 @@ git commit -m "feat: модуль денег в целых копейках"
 
 ```ts
 import { describe, expect, it } from "vitest"
-import { formatDate, formatDateTime, MOSCOW_TZ, toDateInputValue } from "./dates"
+import {
+  formatDate,
+  formatDateTime,
+  MOSCOW_TZ,
+  parseDateInputValue,
+  toDateInputValue,
+} from "./dates"
 
 // 2026-08-26T21:30:00Z — это 27 августа 00:30 по Москве.
 // Тест намеренно берёт момент, где московская дата отличается от UTC:
@@ -698,6 +704,46 @@ describe("toDateInputValue", () => {
   })
 })
 
+describe("parseDateInputValue", () => {
+  it("читает то, что отдал toDateInputValue", () => {
+    const back = parseDateInputValue(toDateInputValue(late))
+    expect(back).not.toBeNull()
+    expect(toDateInputValue(back!)).toBe("2026-08-27")
+  })
+
+  // 31 февраля движок не бракует, а тихо переносит на 3 марта. Без сверки
+  // обратным форматированием в базу легла бы дата, которую не вводили.
+  it("отклоняет несуществующую дату, а не переносит её молча", () => {
+    expect(parseDateInputValue("2026-02-31")).toBeNull()
+    expect(parseDateInputValue("2026-13-01")).toBeNull()
+  })
+
+  it("отклоняет мусор и неполный формат", () => {
+    expect(parseDateInputValue("")).toBeNull()
+    expect(parseDateInputValue("не дата")).toBeNull()
+    expect(parseDateInputValue("2026-8-7")).toBeNull()
+  })
+
+  it("держит день при показе по Москве, а не съезжает на сутки", () => {
+    expect(toDateInputValue(parseDateInputValue("2026-01-01")!)).toBe(
+      "2026-01-01"
+    )
+    expect(formatDate(parseDateInputValue("2026-01-01")!)).toBe("01.01.2026")
+  })
+})
+
+// Контракт на громкий отказ: Intl бросает на невалидной дате, а не
+// возвращает строку «Invalid Date». Тест фиксирует это на случай, если
+// форматирование однажды перепишут.
+describe("невалидная дата", () => {
+  it("роняет форматирование, а не показывает мусор", () => {
+    const bad = new Date("не дата")
+    expect(() => formatDate(bad)).toThrow()
+    expect(() => formatDateTime(bad)).toThrow()
+    expect(() => toDateInputValue(bad)).toThrow()
+  })
+})
+
 describe("MOSCOW_TZ", () => {
   it("названа зоной, а не смещением: смещение однажды меняли", () => {
     expect(MOSCOW_TZ).toBe("Europe/Moscow")
@@ -736,7 +782,7 @@ const dateTimeFmt = new Intl.DateTimeFormat("ru-RU", {
 })
 
 // Локаль здесь не важна: значение собирается из частей, а не из её вывода.
-const isoParts = new Intl.DateTimeFormat("en-CA", {
+const isoFmt = new Intl.DateTimeFormat("en-CA", {
   timeZone: MOSCOW_TZ,
   year: "numeric",
   month: "2-digit",
@@ -763,17 +809,37 @@ export function formatDateTime(value: Date): string {
  * пустое поле — искать причину будут в базе и в server action, а не здесь.
  */
 export function toDateInputValue(value: Date): string {
-  const parts = isoParts.formatToParts(value)
+  const parts = isoFmt.formatToParts(value)
   const part = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((p) => p.type === type)?.value ?? ""
   return `${part("year")}-${part("month")}-${part("day")}`
+}
+
+/**
+ * Обратный разбор: «2026-08-27» из <input type="date"> → Date.
+ * null — строка не дата; вызывающий показывает ошибку формы.
+ *
+ * Момент берётся в полдень UTC, а не в полночь. Дата из поля — это
+ * московский день, и полночь по Москве в UTC уехала бы на предыдущие сутки.
+ * Полдень отстоит от обеих границ на двенадцать часов, и сдвиг зоны на три
+ * часа его через сутки не перебросит.
+ *
+ * Проверка обратным форматированием — не перестраховка: «2026-02-31»
+ * движок не бракует, а молча превращает в 3 марта. Без сверки в базу легла
+ * бы дата, которую никто не вводил, и заметить это было бы нечем.
+ */
+export function parseDateInputValue(value: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const date = new Date(`${value}T12:00:00.000Z`)
+  if (Number.isNaN(date.getTime())) return null
+  return toDateInputValue(date) === value ? date : null
 }
 ```
 
 - [ ] **Шаг 4: Убедиться, что тесты проходят**
 
 Run: `npx vitest run lib/domain/dates.test.ts`
-Expected: PASS, 6 тестов
+Expected: PASS, 11 тестов
 
 - [ ] **Шаг 5: Коммит**
 
@@ -2038,6 +2104,7 @@ import { prisma } from "@/lib/db"
 import type { FormState } from "@/lib/form"
 import { requireRole } from "@/lib/auth/session"
 import { writeAudit } from "@/lib/auth/audit"
+import { parseDateInputValue } from "@/lib/domain/dates"
 import {
   MAX_AMOUNT_MINOR,
   formatMoney,
@@ -2048,7 +2115,7 @@ import { CATEGORIES } from "@/lib/domain/expenses"
 // Деньги приходят строкой из формы. Разбор — только parseMoneyToMinor:
 // Number("12,34") даёт NaN, и через float сумма всё равно поехала бы.
 const schema = z.object({
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Укажи дату"),
+  date: z.string(),
   title: z.string().trim().min(1, "Укажи назначение"),
   category: z.enum(CATEGORIES),
   amount: z.string(),
@@ -2070,6 +2137,12 @@ export async function createExpense(
   // Сумма разбирается отдельно, а не цепочкой transform+refine внутри схемы:
   // так сообщение об ошибке пишется там же, где принимается решение,
   // и тип на выходе остаётся числом без хитростей вывода типов.
+  // Разбор даты — через доменный модуль, а не new Date по месту: строка
+  // «2026-02-31» проходит проверку формата, но движок молча переносит её
+  // на 3 марта. parseDateInputValue такую сверку делает.
+  const date = parseDateInputValue(parsed.data.date)
+  if (date === null) return { error: "Дата не похожа на дату" }
+
   const amountMinor = parseMoneyToMinor(parsed.data.amount)
   if (amountMinor === null) return { error: "Сумма не похожа на число" }
   if (amountMinor <= 0) return { error: "Сумма должна быть больше нуля" }
@@ -2083,9 +2156,7 @@ export async function createExpense(
 
   const expense = await prisma.expense.create({
     data: {
-      // Дата из <input type="date"> — московский день; полдень UTC
-      // держит его тем же днём в любой зоне показа.
-      date: new Date(`${parsed.data.date}T12:00:00.000Z`),
+      date,
       title: parsed.data.title,
       category: parsed.data.category,
       amountMinor,
