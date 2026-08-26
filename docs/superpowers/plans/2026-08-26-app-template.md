@@ -32,6 +32,7 @@
 | `lib/domain/money.ts` | целые копейки: формат и разбор ввода |
 | `lib/domain/dates.ts` | показ дат в московской зоне |
 | `lib/domain/expenses.ts` | чистый расчёт по образцовой фиче |
+| `lib/domain/roles.ts` | список ролей — один источник для схем, форм и проверок |
 | `lib/auth/password.ts` | scrypt-хэш и проверка |
 | `lib/auth/token.ts` | подпись и проверка токена сессии |
 | `lib/auth/cookie.ts` | установка и снятие куки |
@@ -203,9 +204,16 @@ cp /Users/minas/projects/it.infrastructure/lib/utils.ts lib/utils.ts
 
 Run:
 ```bash
-npx shadcn@latest add button input label card table badge select dialog sonner
+npx shadcn@latest add button input label card table badge select
 ```
-Expected: файлы появились в `components/ui/`, ошибок нет.
+Expected: семь файлов появились в `components/ui/`, ошибок нет.
+
+Набор ровно под будущие экраны: форма входа, форма и таблица пользователей,
+таблица журнала, форма и сводка образцовой фичи. `dialog` не ставим —
+подтверждающих модалок в плане нет. `sonner` не ставим сознательно: тост —
+это второй канал обратной связи формы, а в правилах записан один,
+`FormState` через `useActionState`. Шаблон учит примером, и два способа
+сказать «ошибка» в нём хуже, чем один.
 
 - [ ] **Шаг 4: Проверка**
 
@@ -1298,9 +1306,22 @@ git commit -m "feat: вход по логину с ограничением по
 ### Задача 11: Учётные записи и роли
 
 **Files:**
-- Create: `app/users/page.tsx`, `app/users/actions.ts`, `app/users/user-form.tsx`
+- Create: `lib/domain/roles.ts`, `app/users/page.tsx`, `app/users/actions.ts`, `app/users/user-form.tsx`, `app/users/role-cell.tsx`
 
-- [ ] **Шаг 1: `app/users/actions.ts`**
+- [ ] **Шаг 1: `lib/domain/roles.ts`**
+
+Список ролей повторялся бы в четырёх местах: схеме Prisma, ранге в
+`lib/auth/session.ts`, схемах Zod и двух формах. Схему Prisma синхронизировать
+нечем — она на своём языке; остальное берёт значения отсюда.
+
+```ts
+/** Роли по возрастанию прав. Порядок значим: по нему сравниваются права. */
+export const ROLES = ["viewer", "editor", "admin"] as const
+
+export type RoleName = (typeof ROLES)[number]
+```
+
+- [ ] **Шаг 2: `app/users/actions.ts`**
 
 ```ts
 "use server"
@@ -1312,6 +1333,7 @@ import type { FormState } from "@/lib/form"
 import { requireRole } from "@/lib/auth/session"
 import { hashPassword } from "@/lib/auth/password"
 import { writeAudit } from "@/lib/auth/audit"
+import { ROLES } from "@/lib/domain/roles"
 
 const createSchema = z.object({
   login: z
@@ -1321,7 +1343,7 @@ const createSchema = z.object({
     .min(2, "Логин короче двух символов")
     .regex(/^[a-z0-9._-]+$/, "Логин — латиница, цифры, точка, дефис, подчёркивание"),
   name: z.string().trim().min(1, "Укажи имя"),
-  role: z.enum(["viewer", "editor", "admin"]),
+  role: z.enum(ROLES),
   password: z.string().min(8, "Пароль короче восьми символов"),
 })
 
@@ -1359,7 +1381,7 @@ export async function createUser(
 
 const roleSchema = z.object({
   id: z.string().min(1),
-  role: z.enum(["viewer", "editor", "admin"]),
+  role: z.enum(ROLES),
 })
 
 export async function changeRole(
@@ -1389,7 +1411,7 @@ export async function changeRole(
 
 Проверка «нельзя разжаловать себя» — не украшение: единственный администратор, снявший себе права, запирает раздел навсегда, и починить это можно только через `psql`.
 
-- [ ] **Шаг 2: `app/users/user-form.tsx`**
+- [ ] **Шаг 3: `app/users/user-form.tsx`**
 
 ```tsx
 "use client"
@@ -1399,6 +1421,14 @@ import { createUser } from "./actions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { ROLES } from "@/lib/domain/roles"
 import type { FormState } from "@/lib/form"
 
 export function UserForm() {
@@ -1418,16 +1448,23 @@ export function UserForm() {
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="role">Роль</Label>
-        <select
-          id="role"
-          name="role"
-          defaultValue="viewer"
-          className="h-9 rounded-md border border-border bg-background px-3 text-sm"
-        >
-          <option value="viewer">viewer</option>
-          <option value="editor">editor</option>
-          <option value="admin">admin</option>
-        </select>
+        {/*
+          Примитив реестра, а не нативный <select>: правило проекта запрещает
+          самописные аналоги того, что есть в shadcn. Base UI отдаёт значение
+          в FormData через проп name на Root — обходных путей не нужно.
+        */}
+        <Select name="role" defaultValue="viewer">
+          <SelectTrigger id="role" className="w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {ROLES.map((r) => (
+              <SelectItem key={r} value={r}>
+                {r}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="password">Пароль</Label>
@@ -1449,13 +1486,69 @@ export function UserForm() {
 }
 ```
 
-- [ ] **Шаг 3: `app/users/page.tsx`**
+- [ ] **Шаг 4: `app/users/role-cell.tsx`**
+
+Экран, который показывает роль, но не даёт её изменить, оставил бы
+`changeRole` мёртвым кодом — а мёртвый код в шаблоне через месяц выглядит
+как незаконченная фича, и кто-нибудь начнёт её «доделывать».
+
+```tsx
+"use client"
+
+import { useActionState } from "react"
+import { changeRole } from "./actions"
+import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { ROLES } from "@/lib/domain/roles"
+import type { FormState } from "@/lib/form"
+
+export function RoleCell({ id, role }: { id: string; role: string }) {
+  const [state, action, pending] = useActionState<FormState, FormData>(
+    changeRole,
+    null
+  )
+  return (
+    <form action={action} className="flex items-center gap-2">
+      <input type="hidden" name="id" value={id} />
+      <Select name="role" defaultValue={role}>
+        <SelectTrigger className="w-32">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {ROLES.map((r) => (
+            <SelectItem key={r} value={r}>
+              {r}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button type="submit" variant="ghost" size="sm" disabled={pending}>
+        Сохранить
+      </Button>
+      {state?.error ? (
+        <span role="alert" className="text-sm text-destructive">
+          {state.error}
+        </span>
+      ) : null}
+    </form>
+  )
+}
+```
+
+- [ ] **Шаг 5: `app/users/page.tsx`**
 
 ```tsx
 import { prisma } from "@/lib/db"
 import { requireRole } from "@/lib/auth/session"
 import { formatDateTime } from "@/lib/domain/dates"
 import { PageMain } from "@/components/page-main"
+import { Badge } from "@/components/ui/badge"
 import {
   Table,
   TableBody,
@@ -1464,6 +1557,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { RoleCell } from "./role-cell"
 import { UserForm } from "./user-form"
 
 export default async function UsersPage() {
@@ -1481,6 +1575,7 @@ export default async function UsersPage() {
           <TableRow>
             <TableHead>Логин</TableHead>
             <TableHead>Имя</TableHead>
+            <TableHead>Статус</TableHead>
             <TableHead>Роль</TableHead>
             <TableHead>Последний вход</TableHead>
           </TableRow>
@@ -1490,7 +1585,14 @@ export default async function UsersPage() {
             <TableRow key={u.id}>
               <TableCell>{u.login}</TableCell>
               <TableCell>{u.name}</TableCell>
-              <TableCell>{u.role}</TableCell>
+              <TableCell>
+                <Badge variant={u.status === "active" ? "secondary" : "outline"}>
+                  {u.status === "active" ? "активна" : "отключена"}
+                </Badge>
+              </TableCell>
+              <TableCell>
+                <RoleCell id={u.id} role={u.role} />
+              </TableCell>
               <TableCell>
                 {u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "—"}
               </TableCell>
@@ -1503,15 +1605,15 @@ export default async function UsersPage() {
 }
 ```
 
-- [ ] **Шаг 4: Проверка**
+- [ ] **Шаг 6: Проверка**
 
 Run: `npm run typecheck && npm run lint`
 Expected: PASS
 
-- [ ] **Шаг 5: Коммит**
+- [ ] **Шаг 7: Коммит**
 
 ```bash
-git add app/users
+git add lib/domain/roles.ts app/users
 git commit -m "feat: раздел учётных записей и ролей"
 ```
 
@@ -1818,6 +1920,13 @@ import { createExpense } from "./actions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { CATEGORIES } from "@/lib/domain/expenses"
 import type { FormState } from "@/lib/form"
 
@@ -1841,18 +1950,18 @@ export function ExpenseForm({ today }: { today: string }) {
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="category">Категория</Label>
-        <select
-          id="category"
-          name="category"
-          defaultValue={CATEGORIES[0]}
-          className="h-9 rounded-md border border-border bg-background px-3 text-sm"
-        >
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
+        <Select name="category" defaultValue={CATEGORIES[0]}>
+          <SelectTrigger id="category" className="w-48">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {CATEGORIES.map((c) => (
+              <SelectItem key={c} value={c}>
+                {c}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="amount">Сумма</Label>
@@ -1883,6 +1992,12 @@ import { formatDate, toDateInputValue } from "@/lib/domain/dates"
 import { formatMoney } from "@/lib/domain/money"
 import { total, totalByCategory } from "@/lib/domain/expenses"
 import { PageMain } from "@/components/page-main"
+import {
+  Card,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import {
   Table,
   TableBody,
@@ -1916,20 +2031,24 @@ export default async function ExpensesPage() {
         </div>
       ) : null}
 
-      <div className="mt-8 flex flex-wrap gap-6">
-        <div>
-          <div className="text-sm text-muted-foreground">Всего</div>
-          <div className="text-lg font-medium">{formatMoney(total(rows))}</div>
-        </div>
+      <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card>
+          <CardHeader>
+            <CardDescription>Всего</CardDescription>
+            <CardTitle className="text-lg">{formatMoney(total(rows))}</CardTitle>
+          </CardHeader>
+        </Card>
         {byCategory.map((c) => (
-          <div key={c.category}>
-            <div className="text-sm text-muted-foreground">
-              {c.category} · {Math.round(c.share * 100)}%
-            </div>
-            <div className="text-lg font-medium">
-              {formatMoney(c.amountMinor)}
-            </div>
-          </div>
+          <Card key={c.category}>
+            <CardHeader>
+              <CardDescription>
+                {c.category} · {Math.round(c.share * 100)}%
+              </CardDescription>
+              <CardTitle className="text-lg">
+                {formatMoney(c.amountMinor)}
+              </CardTitle>
+            </CardHeader>
+          </Card>
         ))}
       </div>
 
