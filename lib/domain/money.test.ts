@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { formatMoney, parseMoneyToMinor } from "./money"
+import { MAX_AMOUNT_MINOR, formatMoney, parseMoneyToMinor } from "./money"
 
 // Неразрывные пробелы записаны escape-последовательностью намеренно.
 // Внутри строки они неотличимы от обычных, и разница вылезала бы падением
@@ -59,5 +59,11 @@ describe("parseMoneyToMinor", () => {
     expect(parseMoneyToMinor("")).toBeNull()
     expect(parseMoneyToMinor("много")).toBeNull()
     expect(parseMoneyToMinor("12,345")).toBeNull()
+  })
+
+  // Разбор сам границу не проверяет — это дело того, кто пишет в базу.
+  // Тест фиксирует, что предел не разъехался со значением int4.
+  it("разбирает предельную для колонки Int сумму без потерь", () => {
+    expect(parseMoneyToMinor("21474836,47")).toBe(MAX_AMOUNT_MINOR)
   })
 })
