@@ -1391,6 +1391,7 @@ export function SiteNav({ user }: { user: SessionUser }) {
 
 ```tsx
 import type { Metadata } from "next"
+import { unstable_rethrow } from "next/navigation"
 import { getSessionUser } from "@/lib/auth/session"
 import { SiteNav } from "@/components/site-nav"
 import { ThemeProvider } from "@/components/theme-provider"
@@ -1416,6 +1417,12 @@ async function navUser() {
   try {
     return await getSessionUser()
   } catch (e) {
+    // Next сообщает управляющими исключениями: «маршрут обязан быть
+    // динамическим», redirect, notFound. Широкий catch их съедает — и
+    // страница молча становится статической, начиная отдавать одну и ту же
+    // сессию всем. unstable_rethrow пропускает их дальше и оставляет нам
+    // только настоящие сбои.
+    unstable_rethrow(e)
     console.error("layout: сессию прочитать не удалось", e)
     return null
   }
@@ -3361,7 +3368,14 @@ git commit -m "test: e2e-смоук входа, прав и образцовой
   возвращаются как `{ error: string }`, форма показывает их через
   `useActionState`.
 - Неожиданные сбои ловит глобальный `app/error.tsx` (в этой версии Next
-  используется `unstable_retry`, не `reset`).
+  используется `unstable_retry`, не `reset`). Сбой самого корневого лейаута
+  ловит `app/global-error.tsx` — `app/error.tsx` туда не достаёт.
+- В любом `try/catch` вокруг кода Next первой строкой обработчика идёт
+  `unstable_rethrow(e)` из `next/navigation`. Next сообщает управляющими
+  исключениями — «маршрут обязан быть динамическим», `redirect`, `notFound`.
+  Широкий `catch` их съедает: страница молча становится статической и
+  начинает отдавать одну и ту же сессию всем, либо переход просто не
+  происходит. Наружу должны выходить только настоящие сбои.
 - После успешной мутации — `revalidatePath(...)`.
 - Каждая мутация данных пишется в журнал аудита через
   `writeAudit` из `lib/auth/audit.ts`.
