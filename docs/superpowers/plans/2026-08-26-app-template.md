@@ -5226,8 +5226,24 @@ add(
   remote ?? "origin не задан"
 )
 
-const renamed = version("git grep -l apptemplate -- . ':!docs/superpowers'")
-add("переименование", renamed ? "WARN" : "OK", renamed ? "остались шаблонные идентификаторы" : "")
+// Три состояния, а не два. Проверка держится на том, что git grep выходит
+// с ненулевым кодом, когда совпадений нет, — но с тем же ненулевым кодом он
+// выходит, если git недоступен или команда упала. Без различения «не
+// проверено» выглядело бы как «проверено и чисто» — а это самая
+// ответственная строка таблицы: она подтверждает, что шаблон переименован.
+// Соврав здесь, проверка оставит приложение с чужим именем базы и процесса.
+const renamed = git
+  ? version("git grep -l apptemplate -- . ':!docs/superpowers'")
+  : null
+add(
+  "переименование",
+  !git ? "WARN" : renamed ? "WARN" : "OK",
+  !git
+    ? "не проверено: git недоступен"
+    : renamed
+      ? "остались шаблонные идентификаторы"
+      : ""
+)
 
 const bootstrap = existsSync("AGENTS.md") && readFileSync("AGENTS.md", "utf8").includes("BOOTSTRAP_ONLY_START")
 add("Bootstrap-блоки удалены", bootstrap ? "WARN" : "OK", bootstrap ? "удали в конце установки" : "")
