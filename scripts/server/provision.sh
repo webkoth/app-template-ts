@@ -116,6 +116,11 @@ chown deploy:deploy /home/deploy/.ssh/authorized_keys
 chmod 600 /home/deploy/.ssh/authorized_keys
 
 # --- nginx ---
+# Heredoc без кавычек — иначе не подставятся $SLUG и $PORT. Значит любая
+# переменная nginx внутри обязана быть экранирована обратным слэшем, включая
+# упомянутые в комментариях: под set -u неэкранированная переменная роняет
+# скрипт с «unbound variable», и bash -n этого не поймает — ошибка возникает
+# при выполнении, а не при разборе.
 cat > "/etc/nginx/sites-available/$SLUG" <<CONF
 server {
     listen 80;
@@ -123,7 +128,7 @@ server {
     location / {
         proxy_pass http://127.0.0.1:${PORT};
         proxy_set_header Host \$host;
-        # Адрес сокета, а не цепочка: $proxy_add_x_forwarded_for дописывает
+        # Адрес сокета, а не цепочка: \$proxy_add_x_forwarded_for дописывает
         # реальный адрес к тому, что прислал клиент, и первый сегмент там
         # подконтролен клиенту. Ограничение попыток по адресу читает
         # X-Real-IP именно поэтому.
