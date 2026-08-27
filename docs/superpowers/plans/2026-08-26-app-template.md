@@ -4434,6 +4434,21 @@ BASE_DOMAIN="161.104.50.20.sslip.io"
 
 die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
+# Откат при сбое посередине. Без него упавший certbot (лимит сертификатов,
+# недоступный домен) оставлял бы базу, каталог с секретами, ключи и, может
+# быть, включённый vhost — а повторный запуск отказывал бы, потому что
+# каталог уже есть. Специалист оказывался заперт без описанной процедуры
+# уборки.
+#
+# Половина контура хуже его отсутствия — это и в предпроверках, и здесь.
+PROVISIONED=0
+cleanup() {
+  [[ "$PROVISIONED" -eq 1 ]] && return 0
+  echo "Откатываю незавершённый провижининг ${SLUG}…" >&2
+  /usr/local/bin/app-deprovision "$SLUG" --force >&2 || true
+}
+trap cleanup EXIT
+
 [[ -n "$SLUG" ]] || die "нужен слаг приложения: app-provision <слаг>"
 [[ "$SLUG" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "слаг: латиница в нижнем регистре, цифры и дефис, 2–31 символ"
 [[ $EUID -eq 0 ]] || die "запускать через sudo"
@@ -4490,6 +4505,7 @@ chmod 600 "/var/www/$SLUG/.env"
 # Порт нужен деплою: он поднимает процесс, если тот ещё не существует.
 echo "PORT=${PORT}" > "/var/www/$SLUG/.deploy-env"
 chown deploy:deploy "/var/www/$SLUG/.deploy-env"
+chmod 644 "/var/www/$SLUG/.deploy-env"
 
 # --- Ключ 1: сервер → GitHub (тянуть приватный репозиторий) ---
 sudo -u deploy ssh-keygen -q -t ed25519 -N "" \
@@ -4538,9 +4554,21 @@ nginx -t && systemctl reload nginx
 
 # --- Ежедневная копия базы ---
 install -d -o deploy -g deploy "/home/deploy/backups/$SLUG"
+# Пароль роли — в .pgpass пользователя deploy, а не в строке cron:
+# /etc/cron.d читается всеми, и пароль базы оказался бы у любого на сервере.
+touch /home/deploy/.pgpass
+chmod 600 /home/deploy/.pgpass
+chown deploy:deploy /home/deploy/.pgpass
+echo "localhost:5432:${SLUG}_prod:${SLUG}_app:${DB_PASS}" >> /home/deploy/.pgpass
+
 cat > "/etc/cron.d/${SLUG}-backup" <<CRON
 # Ночная копия ${SLUG}_prod. Хранение: 14 дней плюс по одной на 1-е число.
-17 3 * * * deploy pg_dump ${SLUG}_prod | gzip > /home/deploy/backups/${SLUG}/${SLUG}-\$(date +\%F-\%H\%M).sql.gz 2>/dev/null
+#
+# Роль указана явно. Без -U pg_dump пошёл бы в базу под ролью deploy —
+# такой в PostgreSQL нет, и копия не снималась бы каждую ночь молча.
+# Ошибки идут в лог, а не в /dev/null: незаметно сломанный бэкап хуже
+# отсутствующего, потому что на него рассчитывают.
+17 3 * * * deploy pg_dump -U ${SLUG}_app -h localhost ${SLUG}_prod 2>>/home/deploy/backups/${SLUG}/backup.log | gzip > /home/deploy/backups/${SLUG}/${SLUG}-\$(date +\%F-\%H\%M).sql.gz
 37 3 * * * deploy find /home/deploy/backups/${SLUG} -name '*.sql.gz' -mtime +14 ! -name '*-01-*' -delete
 CRON
 chmod 644 "/etc/cron.d/${SLUG}-backup"
@@ -4571,6 +4599,8 @@ SUDO
 chmod 440 "/etc/sudoers.d/${SLUG}-ops"
 visudo -c -f "/etc/sudoers.d/${SLUG}-ops"
 
+PROVISIONED=1
+
 # --- Итог ---
 cat <<OUT
 
@@ -4594,7 +4624,78 @@ $(cat "/home/deploy/.ssh/${SLUG}_repo.pub")
 OUT
 ```
 
-- [ ] **Шаг 2: `scripts/server/app-deploy-key.sh`**
+- [ ] **Шаг 2: `scripts/server/deprovision.sh`**
+
+Нужен трижды: для отката при сбое посередине, для снятия пробного
+приложения после проверки шаблона и для вывода приложения из работы, когда
+оно больше не нужно. Без него уборка — список из семи ручных команд, в
+котором однажды забудут строку в `sudoers`.
+
+Ставится как `/usr/local/bin/app-deprovision`.
+
+```bash
+#!/usr/bin/env bash
+# Снимает всё, что завёл app-provision для одного слага.
+#
+# База сносится вместе с данными. Поэтому по умолчанию скрипт требует
+# подтверждения словом, а не флагом: --force нужен только откату при сбое,
+# где подтверждать некому и терять нечего.
+set -uo pipefail
+
+SLUG="${1:-}"
+FORCE="${2:-}"
+
+die() { echo "ОШИБКА: $*" >&2; exit 1; }
+
+[[ "$SLUG" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "слаг: латиница, цифры, дефис"
+[[ $EUID -eq 0 ]] || die "запускать через sudo"
+
+if [[ "$FORCE" != "--force" ]]; then
+  LAST=$(ls -t "/home/deploy/backups/${SLUG}"/*.sql.gz 2>/dev/null | head -1 || true)
+  cat <<WARN
+Будет снято приложение ${SLUG}: база ${SLUG}_prod со всеми данными, роль,
+каталог, vhost, процесс pm2, cron резервного копирования и права ops.
+
+Последняя резервная копия: ${LAST:-нет ни одной}
+
+Копии в /home/deploy/backups/${SLUG}/ не удаляются — забрать их можно и после.
+WARN
+  read -r -p "Введи слаг ещё раз, чтобы подтвердить: " CONFIRM
+  [[ "$CONFIRM" == "$SLUG" ]] || die "не подтверждено"
+fi
+
+# Без set -e: снимаем всё, что найдётся, и не останавливаемся на том,
+# чего уже нет. Именно это нужно и откату, и повторному запуску.
+export PM2_HOME=/home/deploy/.pm2
+sudo -u deploy pm2 delete "$SLUG" 2>/dev/null
+sudo -u deploy pm2 save 2>/dev/null
+
+rm -f "/etc/cron.d/${SLUG}-backup"
+rm -f "/usr/local/bin/${SLUG}-status" "/usr/local/bin/${SLUG}-logs"
+rm -f "/etc/sudoers.d/${SLUG}-ops"
+
+rm -f "/etc/nginx/sites-enabled/${SLUG}" "/etc/nginx/sites-available/${SLUG}"
+nginx -t && systemctl reload nginx
+
+sudo -u postgres psql -v ON_ERROR_STOP=0 <<SQL
+DROP DATABASE IF EXISTS ${SLUG}_prod;
+DROP ROLE IF EXISTS ${SLUG}_app;
+SQL
+
+rm -rf "/var/www/${SLUG}"
+rm -f "/home/deploy/.ssh/${SLUG}_repo" "/home/deploy/.ssh/${SLUG}_repo.pub"
+rm -f "/home/deploy/.ssh/${SLUG}_actions" "/home/deploy/.ssh/${SLUG}_actions.pub"
+
+# Из общих файлов вычищаем только свои строки, чужие не трогаем.
+for f in /home/deploy/.ssh/authorized_keys /home/deploy/.ssh/config /home/deploy/.pgpass; do
+  [[ -f "$f" ]] || continue
+  sed -i "/${SLUG}[-_]/d" "$f"
+done
+
+echo "Снято: ${SLUG}. Резервные копии остались в /home/deploy/backups/${SLUG}/"
+```
+
+- [ ] **Шаг 3: `scripts/server/app-deploy-key.sh`**
 
 ```bash
 #!/usr/bin/env bash
@@ -4608,7 +4709,7 @@ KEY="/home/deploy/.ssh/${SLUG}_actions"
 cat "$KEY"
 ```
 
-- [ ] **Шаг 3: `scripts/server/app-secret.sh`**
+- [ ] **Шаг 4: `scripts/server/app-secret.sh`**
 
 ```bash
 #!/usr/bin/env bash
@@ -4624,7 +4725,7 @@ ENV_FILE="/var/www/${SLUG}/.env"
 grep -E "^${NAME}=" "$ENV_FILE" | head -1 | cut -d= -f2- | tr -d '"'
 ```
 
-- [ ] **Шаг 4: `docs/superpowers/runbooks/server-setup.md`**
+- [ ] **Шаг 5: `docs/superpowers/runbooks/server-setup.md`**
 
 ```markdown
 # Runbook: подготовка общего VPS к шаблону
@@ -4647,6 +4748,7 @@ df -h /; free -h
 
 ```bash
 install -m 755 scripts/server/provision.sh      /usr/local/bin/app-provision
+install -m 755 scripts/server/deprovision.sh    /usr/local/bin/app-deprovision
 install -m 755 scripts/server/app-deploy-key.sh /usr/local/bin/app-deploy-key
 install -m 755 scripts/server/app-secret.sh     /usr/local/bin/app-secret
 ```
@@ -4674,7 +4776,7 @@ sudo -u ops sudo -n app-provision 2>&1 | head -1   # «нужен слаг пр�
 ```
 ```
 
-- [ ] **Шаг 5: Вернуть строку ledger'а в `included`**
+- [ ] **Шаг 6: Вернуть строку ledger'а в `included`**
 
 В `CHECKLIST.md` строка про ежедневную резервную копию стоит `available` —
 на момент задачи 21 кода копирования в шаблоне не было ни строки. Теперь он
@@ -4689,12 +4791,12 @@ sudo -u ops sudo -n app-provision 2>&1 | head -1   # «нужен слаг пр�
 строки не врут. Один раз соврав в сторону «уже есть», он приучает себе не
 верить.
 
-- [ ] **Шаг 6: Проверка синтаксиса**
+- [ ] **Шаг 7: Проверка синтаксиса**
 
-Run: `bash -n scripts/server/provision.sh && bash -n scripts/server/app-deploy-key.sh && bash -n scripts/server/app-secret.sh`
+Run: `bash -n scripts/server/provision.sh && bash -n scripts/server/deprovision.sh && bash -n scripts/server/app-deploy-key.sh && bash -n scripts/server/app-secret.sh`
 Expected: без вывода — синтаксис верный
 
-- [ ] **Шаг 7: Коммит**
+- [ ] **Шаг 8: Коммит**
 
 ```bash
 git add scripts/server CHECKLIST.md docs/superpowers/runbooks/server-setup.md
