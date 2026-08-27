@@ -9,12 +9,32 @@ export const metadata: Metadata = {
   description: "Внутреннее приложение",
 }
 
+/**
+ * Сессия в лейауте нужна только для навигации, поэтому её сбой не должен
+ * ронять страницу. При недоступной базе иначе не открылась бы и форма
+ * входа: человек увидел бы экран ошибки вместо страницы, на которой можно
+ * хотя бы прочитать, что происходит. Войти при упавшей базе всё равно
+ * нельзя — но «форма не принимает пароль» и «приложение не открывается»
+ * это разные аварии, и вторую диагностировать нечем.
+ *
+ * Проверку прав это не ослабляет: страницы зовут requireUser отдельно, и
+ * там сбой обязан быть громким.
+ */
+async function navUser() {
+  try {
+    return await getSessionUser()
+  } catch (e) {
+    console.error("layout: сессию прочитать не удалось", e)
+    return null
+  }
+}
+
 export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
-  const user = await getSessionUser()
+  const user = await navUser()
   return (
     <html lang="ru" suppressHydrationWarning>
       <body className="bg-background text-foreground antialiased">
