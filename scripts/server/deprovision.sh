@@ -38,7 +38,7 @@ rm -f "/etc/cron.d/${SLUG}-backup"
 rm -f "/usr/local/bin/${SLUG}-status" "/usr/local/bin/${SLUG}-logs"
 rm -f "/etc/sudoers.d/${SLUG}-ops"
 
-rm -f "/etc/nginx/sites-enabled/${SLUG}" "/etc/nginx/sites-available/${SLUG}"
+rm -f "/etc/nginx/conf.d/${SLUG}.conf"
 nginx -t && systemctl reload nginx
 
 sudo -u postgres psql -v ON_ERROR_STOP=0 <<SQL

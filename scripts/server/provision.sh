@@ -21,7 +21,7 @@ die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
 # --- Проверки: слаг свободен ---
 [[ -d "/var/www/$SLUG" ]] && die "каталог /var/www/$SLUG уже есть"
-[[ -f "/etc/nginx/sites-available/$SLUG" ]] && die "vhost $SLUG уже есть"
+[[ -f "/etc/nginx/conf.d/${SLUG}.conf" ]] && die "конфиг nginx ${SLUG}.conf уже есть"
 sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${SLUG}_prod'" | grep -q 1 \
   && die "база ${SLUG}_prod уже есть"
 sudo -u deploy PM2_HOME=/home/deploy/.pm2 pm2 describe "$SLUG" >/dev/null 2>&1 \
@@ -124,7 +124,14 @@ chmod 600 /home/deploy/.ssh/authorized_keys
 # упомянутые в комментариях: под set -u неэкранированная переменная роняет
 # скрипт с «unbound variable», и bash -n этого не поймает — ошибка возникает
 # при выполнении, а не при разборе.
-cat > "/etc/nginx/sites-available/$SLUG" <<CONF
+# Файл кладётся в conf.d, а не в sites-available. Пару sites-available/
+# sites-enabled подключает не сам nginx, а строка include в nginx.conf,
+# которую добавляет сборка Debian и которой на конкретном сервере может не
+# быть. conf.d включён в nginx.conf у всех сборок. Цена ошибки высока и
+# молчалива: незагруженный конфиг проходит nginx -t (проверять нечего), а
+# certbot, не найдя нашего server_name, дописывает TLS в файл с
+# default_server — то есть в конфиг чужого приложения.
+cat > "/etc/nginx/conf.d/${SLUG}.conf" <<CONF
 server {
     listen 80;
     server_name ${DOMAIN};
@@ -141,9 +148,15 @@ server {
     }
 }
 CONF
-ln -sf "/etc/nginx/sites-available/$SLUG" "/etc/nginx/sites-enabled/$SLUG"
 nginx -t   # обязательно до reload: битый конфиг положит все сайты сервера
 systemctl reload nginx
+
+# Записан не значит загружен. nginx -T печатает действующую конфигурацию
+# целиком, после всех include. Если нашего домена там нет — дальше нельзя:
+# certbot припишет сертификат к чужому серверу, и обнаружится это не сразу.
+nginx -T 2>/dev/null | grep -q "server_name ${DOMAIN};" \
+  || die "nginx не подхватил ${DOMAIN}: проверь, что nginx.conf включает conf.d/*.conf"
+
 certbot --nginx -n --agree-tos --redirect -d "$DOMAIN" --register-unsafely-without-email
 nginx -t && systemctl reload nginx
 
