@@ -419,7 +419,7 @@ export const env = parseEnv(process.env)
 - [ ] **Шаг 5: Убедиться, что тесты проходят**
 
 Run: `npx vitest run lib/env-schema.test.ts`
-Expected: PASS, 8 тестов. Тесту не нужны никакие переменные окружения —
+Expected: PASS, 10 тестов. Тесту не нужны никакие переменные окружения —
 он проверяет чистую функцию.
 
 - [ ] **Шаг 6: `.env.example`**
@@ -2438,10 +2438,30 @@ const rows = [
 
 describe("totalByCategory", () => {
   it("складывает копейки внутри категории", () => {
-    expect(totalByCategory(rows)).toEqual([
-      { category: "Оборудование", amountMinor: 40000, share: 0.76 },
-      { category: "Софт", amountMinor: 12550, share: 0.24 },
+    const result = totalByCategory(rows)
+    expect(result.map((r) => [r.category, r.amountMinor])).toEqual([
+      ["Оборудование", 40000],
+      ["Софт", 12550],
     ])
+    expect(result[0].share).toBeCloseTo(40000 / 52550, 10)
+    expect(result[1].share).toBeCloseTo(12550 / 52550, 10)
+  })
+
+  // Домен округления не делает, поэтому доли складываются в единицу точно.
+  // Если округление однажды переедет сюда, этот тест упадёт — и правильно:
+  // на восьми категориях округлённые доли дают 104%.
+  it("доли складываются в единицу", () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({
+      amountMinor: 100,
+      category: `К${i}`,
+    }))
+    const sum = totalByCategory(many).reduce((acc, r) => acc + r.share, 0)
+    expect(sum).toBeCloseTo(1, 10)
+  })
+
+  it("на одной записи отдаёт долю единицей", () => {
+    expect(totalByCategory([{ amountMinor: 12345, category: "Софт" }])[0].share)
+      .toBe(1)
   })
 
   it("сортирует по убыванию суммы, а не по алфавиту", () => {
@@ -2510,10 +2530,31 @@ export interface ExpenseRow {
   category: string
 }
 
+/**
+ * Доли осмысленны, пока суммы одного знака. На возвратах доля перестаёт
+ * быть долей: при тратах 10 000 и возврате 3 000 итог 7 000, и категория
+ * трат получает 143%, а категория возврата — минус 43%. Полный возврат даёт
+ * итог ноль, и функция вернёт пустой список.
+ *
+ * Здесь это не проверяется намеренно: суммы приходят из server action, где
+ * отрицательные и нулевые уже отклонены с сообщением формы. Появятся
+ * возвраты как отдельная сущность — считать их долю придётся иначе, и
+ * решать это надо будет там, а не подпирать здесь.
+ */
+
 export interface CategoryTotal {
   category: string
   amountMinor: number
-  /** Доля от общей суммы, 0…1, округлённая до сотых. */
+  /**
+   * Доля от общей суммы, 0…1. **Не округляется.**
+   *
+   * Округление — решение о показе, а не о расчёте, и в домене ему не место.
+   * Округляя здесь, мы получали бы доли, которые в сумме дают не единицу:
+   * три равные категории превращались бы в 33% + 33% + 33% = 99%, а восемь —
+   * в 104%. Экран округляет одно число в момент показа, и никто не
+   * складывает проценты глазами; домен, округливший заранее, врал бы всем
+   * своим потребителям сразу, включая будущие отчёты и выгрузки.
+   */
   share: number
 }
 
@@ -2535,7 +2576,7 @@ export function totalByCategory(rows: ExpenseRow[]): CategoryTotal[] {
     .map(([category, amountMinor]) => ({
       category,
       amountMinor,
-      share: Math.round((amountMinor / all) * 100) / 100,
+      share: amountMinor / all,
     }))
     .sort((a, b) => b.amountMinor - a.amountMinor)
 }
@@ -2544,7 +2585,7 @@ export function totalByCategory(rows: ExpenseRow[]): CategoryTotal[] {
 - [ ] **Шаг 4: Убедиться, что тесты проходят**
 
 Run: `npx vitest run lib/domain/expenses.test.ts`
-Expected: PASS, 8 тестов
+Expected: PASS, 10 тестов
 
 - [ ] **Шаг 5: Коммит**
 
@@ -2805,6 +2846,7 @@ export default async function ExpensesPage() {
         {byCategory.map((c) => (
           <Card key={c.category}>
             <CardHeader>
+              {/* Округление живёт здесь: домен отдаёт точную долю. */}
               <CardDescription>
                 {c.category} · {Math.round(c.share * 100)}%
               </CardDescription>
