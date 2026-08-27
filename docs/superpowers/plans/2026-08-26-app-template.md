@@ -4271,6 +4271,57 @@ cp -R /Users/minas/projects/finflow/.claude/skills .claude/skills
 В шаблон переносятся: `brainstorming`, `writing-plans`, `executing-plans`,
 `test-driven-development`, `systematic-debugging`, `shadcn`.
 
+- [ ] **Шаг 2: Убрать из скиллов чужой процесс доставки**
+
+Скиллы внешние, но два из них содержат **инструкции агенту**, а не просто
+упоминания донора, и эти инструкции противоречат шаблону. Оставить их —
+значит получить агента, который отменяет решения владельца, не заметив.
+
+`.claude/skills/writing-plans/SKILL.md`, строка 16:
+
+```markdown
+**Context:** Work happens in `feature/*` branches; delivery goes through the /ship command (see AGENTS.md).
+```
+
+`.claude/skills/executing-plans/SKILL.md`, строка 14:
+
+```markdown
+**Note:** This is the standard plan-execution skill for this project. Follow the plan task-by-task with the checkpoints below.
+```
+
+строка 36:
+
+```markdown
+- Follow the delivery process from AGENTS.md — use the /ship command to deliver to the contour
+```
+
+строка 37:
+
+```markdown
+- Do NOT merge feature branches into `main` outside /ship: the contour is live, and /ship is what runs the checks
+```
+
+строка 70:
+
+```markdown
+**Completion:** project checks + /ship (see AGENTS.md); the contour is production, there is no second environment
+```
+
+Что здесь исправляется по существу:
+
+- **`/request-prod` в шаблоне нет.** Это была команда на релиз через одобрение
+  разработчика — ровно тот ограничитель, который снят по решению владельца.
+  Скилл предписывал агенту ей пользоваться.
+- **«dev environment» не существует.** Контур один и он боевой; фраза
+  возвращала бы двухконтурную модель, которой здесь нет.
+- **`CLAUDE.md` здесь указатель**, а правила — в `AGENTS.md`. Отсылка не туда
+  привела бы агента к файлу из десяти строк.
+- **Упоминания `finflow`** — чужой проект.
+
+Остальное содержимое скиллов не трогать: оно универсально.
+
+- [ ] **Шаг 3: `.claude/settings.json`**
+
 - [ ] **Шаг 2: `.claude/settings.json`**
 
 `webkoth/apptemplate` в правилах `gh` — плейсхолдер, который заменяется на
@@ -4322,7 +4373,7 @@ cp -R /Users/minas/projects/finflow/.claude/skills .claude/skills
 Правил `ssh` в списке нет намеренно: адрес сервера появляется только при
 установке, и разрешение выдаётся тогда же.
 
-- [ ] **Шаг 3: `.mcp.json`**
+- [ ] **Шаг 4: `.mcp.json`**
 
 ```json
 {
@@ -4335,7 +4386,7 @@ cp -R /Users/minas/projects/finflow/.claude/skills .claude/skills
 }
 ```
 
-- [ ] **Шаг 4: Коммит**
+- [ ] **Шаг 5: Коммит**
 
 ```bash
 git add .claude .mcp.json
