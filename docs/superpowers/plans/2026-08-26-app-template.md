@@ -26,12 +26,14 @@
 
 | Файл | Ответственность |
 |---|---|
-| `lib/env.ts` | Zod-схема всех переменных окружения, падение при старте |
+| `lib/env-schema.ts` | Zod-схема окружения и чистый `parseEnv` |
+| `lib/env.ts` | разбор реального `process.env`, падение при старте |
 | `lib/db.ts` | единственная точка доступа к Prisma-клиенту |
 | `lib/form.ts` | тип `FormState` для server actions |
 | `lib/domain/money.ts` | целые копейки: формат и разбор ввода |
 | `lib/domain/dates.ts` | показ дат в московской зоне |
 | `lib/domain/expenses.ts` | чистый расчёт по образцовой фиче |
+| `lib/domain/roles.ts` | список ролей — один источник для схем, форм и проверок |
 | `lib/auth/password.ts` | scrypt-хэш и проверка |
 | `lib/auth/token.ts` | подпись и проверка токена сессии |
 | `lib/auth/cookie.ts` | установка и снятие куки |
@@ -203,9 +205,16 @@ cp /Users/minas/projects/it.infrastructure/lib/utils.ts lib/utils.ts
 
 Run:
 ```bash
-npx shadcn@latest add button input label card table badge select dialog sonner
+npx shadcn@latest add button input label card table badge select
 ```
-Expected: файлы появились в `components/ui/`, ошибок нет.
+Expected: семь файлов появились в `components/ui/`, ошибок нет.
+
+Набор ровно под будущие экраны: форма входа, форма и таблица пользователей,
+таблица журнала, форма и сводка образцовой фичи. `dialog` не ставим —
+подтверждающих модалок в плане нет. `sonner` не ставим сознательно: тост —
+это второй канал обратной связи формы, а в правилах записан один,
+`FormState` через `useActionState`. Шаблон учит примером, и два способа
+сказать «ошибка» в нём хуже, чем один.
 
 - [ ] **Шаг 4: Проверка**
 
@@ -226,15 +235,26 @@ git commit -m "feat: тема и примитивы shadcn"
 Приложение обязано падать при старте и называть недостающую переменную, а не отдавать 500 на третьем экране.
 
 **Files:**
-- Create: `lib/env.ts`, `lib/env.test.ts`, `.env.example`
+- Create: `lib/env-schema.ts`, `lib/env-schema.test.ts`, `lib/env.ts`, `.env.example`
+
+Два модуля, а не один, по одной причине: `parseEnv` — чистая функция, а
+`env` — её вызов на реальном окружении, то есть побочный эффект при импорте.
+Держать их вместе значит требовать боевой `DATABASE_URL` для того, чтобы
+проверить разбор строки. Тест, которому нужна настроенная машина, — уже не
+unit-тест, и падает он не там, где сломано.
+
+- `lib/env-schema.ts` — схема и `parseEnv`. Ничего не читает, ничего не
+  запускает. Его и проверяют тесты.
+- `lib/env.ts` — единственное место, где читается `process.env`. Правило
+  «`process.env` в остальных модулях запрещён» относится к нему.
 
 - [ ] **Шаг 1: Написать падающий тест**
 
-`lib/env.test.ts`:
+`lib/env-schema.test.ts`:
 
 ```ts
 import { describe, expect, it } from "vitest"
-import { parseEnv } from "./env"
+import { parseEnv } from "./env-schema"
 
 const valid = {
   DATABASE_URL: "postgresql://u@localhost:5432/apptemplate_dev",
@@ -271,17 +291,39 @@ describe("parseEnv", () => {
       parseEnv({ ...valid, APP_ENV: "production", COOKIE_SECURE: "false" })
     ).toThrow(/COOKIE_SECURE/)
   })
+
+  // Зеркало предыдущего теста. Без него перепутанный оператор в refine
+  // прошёл бы: правило запрещало бы и корректную защищённую куку тоже.
+  it("на боевом контуре пропускает защищённую куку", () => {
+    const env = parseEnv({
+      ...valid,
+      APP_ENV: "production",
+      COOKIE_SECURE: "true",
+    })
+    expect(env.COOKIE_SECURE).toBe(true)
+  })
+
+  it("без COOKIE_SECURE считает куку незащищённой", () => {
+    const { COOKIE_SECURE: _drop, ...rest } = valid
+    expect(parseEnv(rest).COOKIE_SECURE).toBe(false)
+  })
+
+  it("отклоняет строку подключения, не похожую на postgresql", () => {
+    expect(() => parseEnv({ ...valid, DATABASE_URL: "мойбоженька" })).toThrow(
+      /DATABASE_URL/
+    )
+  })
 })
 ```
 
 - [ ] **Шаг 2: Убедиться, что тест падает**
 
-Run: `npx vitest run lib/env.test.ts`
-Expected: FAIL, `Failed to resolve import "./env"`
+Run: `npx vitest run lib/env-schema.test.ts`
+Expected: FAIL, `Cannot find module './env-schema'`
 
-- [ ] **Шаг 3: Реализация**
+- [ ] **Шаг 3: Реализация схемы**
 
-`lib/env.ts`:
+`lib/env-schema.ts`:
 
 ```ts
 import { z } from "zod"
@@ -289,23 +331,38 @@ import { z } from "zod"
 // Значений по умолчанию нет почти нигде намеренно: молча подставленный
 // секрет на новом контуре — это боевая система с общеизвестной подписью.
 
+// Строковый boolean: в .env всё строки. Именно "true"/"false", а не 1/0 и
+// не yes/no — сообщение об ошибке обязано это сказать, иначе человек будет
+// перебирать написания.
 const boolean = z
-  .enum(["true", "false"])
+  .enum(["true", "false"], 'допустимо только "true" или "false"')
   .transform((v) => v === "true")
 
 const schema = z
   .object({
-    DATABASE_URL: z.string().min(1),
-    APP_ENV: z.enum(["local", "production"]).default("local"),
+    DATABASE_URL: z
+      .string("не задана")
+      .min(1, "не может быть пустой")
+      .regex(/^postgres(ql)?:\/\//, "должна начинаться с postgresql://"),
+    APP_ENV: z
+      .enum(["local", "production"], "допустимо только local или production")
+      .default("local"),
     APP_AUTH_SECRET: z
-      .string()
+      .string("не задана")
       .min(32, "нужна строка не короче 32 символов"),
     COOKIE_SECURE: boolean.default(false),
     // База для e2e. Отдельная намеренно: тесты создают и меняют данные,
     // и делать это в рабочей базе нельзя.
     DATABASE_URL_E2E: z.string().optional(),
     APP_BOOTSTRAP_LOGIN: z.string().optional(),
-    APP_BOOTSTRAP_PASSWORD: z.string().optional(),
+    // Первая учётная запись — сразу admin. Слабый пароль здесь означает
+    // боевой контур с администратором, которого подберут за минуту, и
+    // проверить это некому: bootstrap срабатывает молча при первом входе.
+    APP_BOOTSTRAP_PASSWORD: z
+      .string()
+      .min(8, "нужен пароль не короче 8 символов")
+      .refine((v) => !/^\d+$/.test(v), "пароль из одних цифр не годится")
+      .optional(),
     APP_BOOTSTRAP_NAME: z.string().optional(),
   })
   .refine((e) => e.APP_ENV !== "production" || e.COOKIE_SECURE, {
@@ -327,16 +384,45 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
       `Проверь .env — образец лежит в .env.example.`
   )
 }
+```
 
+- [ ] **Шаг 4: Реализация экземпляра**
+
+`lib/env.ts`:
+
+```ts
+import { parseEnv } from "./env-schema"
+
+export type { Env } from "./env-schema"
+
+// Next грузит .env сам, а standalone-скрипты под tsx (prisma/seed.ts) — нет.
+// Без этой строки сид падал бы с сообщением «проверь .env» при совершенно
+// исправном .env: файл на месте, просто не загружен в process.env.
+// Уже установленные переменные не перезаписываются, поэтому в CI, где .env
+// нет вовсе, значения из окружения workflow остаются в силе.
+try {
+  process.loadEnvFile()
+} catch {
+  // Файла нет — это норма в CI и на сервере, где переменные заданы иначе.
+}
+
+/**
+ * Окружение приложения. Разбирается при импорте намеренно: приложение с
+ * недостающей переменной обязано не подняться совсем и сказать, чего не
+ * хватает, — а не отдать 500 на третьем экране, когда до неё дойдёт дело.
+ *
+ * Это единственное место в коде приложения, где читается process.env.
+ */
 export const env = parseEnv(process.env)
 ```
 
-- [ ] **Шаг 4: Убедиться, что тесты проходят**
+- [ ] **Шаг 5: Убедиться, что тесты проходят**
 
-Run: `npx vitest run lib/env.test.ts`
-Expected: PASS, 5 тестов
+Run: `npx vitest run lib/env-schema.test.ts`
+Expected: PASS, 10 тестов. Тесту не нужны никакие переменные окружения —
+он проверяет чистую функцию.
 
-- [ ] **Шаг 5: `.env.example`**
+- [ ] **Шаг 6: `.env.example`**
 
 ```bash
 # Локальная база разработки (настраивается при onboarding).
@@ -361,15 +447,17 @@ COOKIE_SECURE="false"
 
 # Ленивый bootstrap первой учётной записи: работает только при пустой
 # таблице пользователей. После первого входа значения можно убрать.
+# Пароль — не короче 8 символов и не из одних цифр: эта учётка сразу admin,
+# и проверять её силу больше некому.
 APP_BOOTSTRAP_LOGIN="owner"
 APP_BOOTSTRAP_PASSWORD=""
 APP_BOOTSTRAP_NAME="Владелец"
 ```
 
-- [ ] **Шаг 6: Коммит**
+- [ ] **Шаг 7: Коммит**
 
 ```bash
-git add lib/env.ts lib/env.test.ts .env.example
+git add lib/env-schema.ts lib/env-schema.test.ts lib/env.ts .env.example
 git commit -m "feat: валидация переменных окружения через Zod"
 ```
 
@@ -386,20 +474,49 @@ git commit -m "feat: валидация переменных окружения 
 
 ```ts
 import { describe, expect, it } from "vitest"
-import { formatMoney, parseMoneyToMinor } from "./money"
+import { MAX_AMOUNT_MINOR, formatMoney, parseMoneyToMinor } from "./money"
+
+// Неразрывные пробелы записаны escape-последовательностью намеренно.
+// Внутри строки они неотличимы от обычных, и разница вылезала бы падением
+// теста, которое чинят «на глаз» — заменой на обычный пробел. После такой
+// починки число разъезжается по строкам при переносе: «1» в конце одной,
+// «234,56 ₽» в начале следующей.
+const NB = "\u00A0"
 
 describe("formatMoney", () => {
   it("показывает копейки всегда", () => {
-    expect(formatMoney(123456)).toBe("1 234,56 ₽")
-    expect(formatMoney(100)).toBe("1,00 ₽")
+    expect(formatMoney(123456)).toBe(`1${NB}234,56${NB}₽`)
+    expect(formatMoney(100)).toBe(`1,00${NB}₽`)
+  })
+
+  it("разделяет разряды неразрывным пробелом, а не обычным", () => {
+    expect(formatMoney(123456)).not.toContain(" ")
   })
 
   it("показывает ноль", () => {
-    expect(formatMoney(0)).toBe("0,00 ₽")
+    expect(formatMoney(0)).toBe(`0,00${NB}₽`)
   })
 
   it("показывает отрицательные", () => {
-    expect(formatMoney(-4550)).toBe("-45,50 ₽")
+    expect(formatMoney(-4550)).toBe(`-45,50${NB}₽`)
+  })
+
+  it("группирует разряды в больших суммах", () => {
+    expect(formatMoney(123456789)).toBe(`1${NB}234${NB}567,89${NB}₽`)
+  })
+
+  it("группирует разряды и у отрицательных", () => {
+    expect(formatMoney(-123456789)).toBe(`-1${NB}234${NB}567,89${NB}₽`)
+  })
+
+  // Модуль существует ради того, чтобы деньги не касались float. Без этой
+  // проверки formatMoney(100.9) вернул бы «1,0.9000000000000057 ₽» — мусор
+  // в таблице вместо ошибки в момент, когда его создали.
+  it("отказывается форматировать нецелое, а не показывает мусор", () => {
+    expect(() => formatMoney(12.5)).toThrow(/целые копейки/)
+    expect(() => formatMoney(100.9)).toThrow(/целые копейки/)
+    expect(() => formatMoney(NaN)).toThrow(/целые копейки/)
+    expect(() => formatMoney(Infinity)).toThrow(/целые копейки/)
   })
 })
 
@@ -413,9 +530,14 @@ describe("parseMoneyToMinor", () => {
     expect(parseMoneyToMinor("500")).toBe(50000)
   })
 
-  it("терпит пробелы и неразрывные пробелы разрядов", () => {
+  it("терпит и обычные, и неразрывные пробелы разрядов", () => {
     expect(parseMoneyToMinor("1 234,56")).toBe(123456)
-    expect(parseMoneyToMinor("1 234,56")).toBe(123456)
+    expect(parseMoneyToMinor(`1${NB}234,56`)).toBe(123456)
+  })
+
+  it("читает то, что вернул formatMoney, без знака валюты", () => {
+    const shown = formatMoney(123456).replace(`${NB}₽`, "")
+    expect(parseMoneyToMinor(shown)).toBe(123456)
   })
 
   it("дополняет одну цифру после разделителя до копеек", () => {
@@ -426,6 +548,21 @@ describe("parseMoneyToMinor", () => {
     expect(parseMoneyToMinor("")).toBeNull()
     expect(parseMoneyToMinor("много")).toBeNull()
     expect(parseMoneyToMinor("12,345")).toBeNull()
+  })
+
+  it("не принимает ведущий плюс", () => {
+    expect(parseMoneyToMinor("+12,34")).toBeNull()
+  })
+
+  it("не принимает несколько разделителей", () => {
+    expect(parseMoneyToMinor("1.234,56")).toBeNull()
+    expect(parseMoneyToMinor("12,34,56")).toBeNull()
+  })
+
+  // Разбор сам границу не проверяет — это дело того, кто пишет в базу.
+  // Тест фиксирует, что предел не разъехался со значением int4.
+  it("разбирает предельную для колонки Int сумму без потерь", () => {
+    expect(parseMoneyToMinor("21474836,47")).toBe(MAX_AMOUNT_MINOR)
   })
 })
 ```
@@ -443,16 +580,46 @@ Expected: FAIL, `Failed to resolve import "./money"`
 // Деньги в проекте — всегда целые копейки. Float для денег запрещён:
 // 0.1 + 0.2 в двоичной дроби не равно 0.3, и расхождение копится по строкам.
 
-/** Показ суммы в копейках: 123456 → «1 234,56 ₽». */
+/**
+ * Предел суммы, которую можно положить в колонку типа Int: PostgreSQL int4,
+ * 2 147 483 647 копеек — примерно 21,47 млн ₽.
+ *
+ * Модуль сам ничего не отвергает по этой границе: разбор строки и правила
+ * хранения — разные вещи, и функция разбора не должна знать про схему базы.
+ * Константа живёт здесь, чтобы проверку не пришлось писать числом в каждом
+ * server action, где её однажды напишут неправильно.
+ */
+export const MAX_AMOUNT_MINOR = 2_147_483_647
+
+/**
+ * Показ суммы в копейках: 123456 → «1 234,56 ₽» с неразрывными пробелами.
+ *
+ * Бросает на нецелом входе намеренно. Это не пользовательский ввод — для
+ * него есть parseMoneyToMinor, — а ошибка в коде: где-то деньги посчитали
+ * в рублях с дробью. Без проверки двоичная дробь утекает прямо в таблицу:
+ * formatMoney(100.9) дал бы «1,0.9000000000000057 ₽», и заметили бы это
+ * не скоро. Громкое падение в момент ошибки дешевле тихого мусора в отчёте.
+ */
 export function formatMoney(amountMinor: number): string {
+  if (!Number.isInteger(amountMinor)) {
+    throw new Error(
+      `formatMoney ожидает целые копейки, получено ${amountMinor}. ` +
+        `Пользовательский ввод разбирай через parseMoneyToMinor.`
+    )
+  }
   const sign = amountMinor < 0 ? "-" : ""
   const abs = Math.abs(amountMinor)
   const rubles = Math.trunc(abs / 100)
   const kopecks = abs % 100
-  const grouped = rubles
-    .toString()
-    .replace(/\B(?=(\d{3})+(?!\d))/g, " ")
-  return `${sign}${grouped},${kopecks.toString().padStart(2, "0")} ₽`
+  // Неразрывный пробел, а не обычный: иначе «1» и «234,56 ₽» разъедутся
+  // по разным строкам при переносе. Записан escape-последовательностью —
+  // невидимый символ в исходнике однажды заменят на обычный, не заметив.
+  const NB = "\u00A0"
+  // Вставляет разделитель перед каждой группой из трёх цифр, считая справа,
+  // и никогда в начале числа: \B запрещает границу слова, а lookahead
+  // требует, чтобы дальше шло кратное трём количество цифр.
+  const grouped = rubles.toString().replace(/\B(?=(\d{3})+(?!\d))/g, NB)
+  return `${sign}${grouped},${kopecks.toString().padStart(2, "0")}${NB}₽`
 }
 
 /**
@@ -460,7 +627,9 @@ export function formatMoney(amountMinor: number): string {
  * вызывающий показывает ошибку формы, а не подставляет ноль.
  */
 export function parseMoneyToMinor(input: string): number | null {
-  const cleaned = input.replace(/[\s ]/g, "").replace(",", ".")
+  // \s в JavaScript покрывает и неразрывный пробел, и узкий неразрывный —
+  // отдельно их перечислять не нужно.
+  const cleaned = input.replace(/\s/g, "").replace(",", ".")
   if (cleaned === "") return null
   const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(cleaned)
   if (!match) return null
@@ -474,7 +643,7 @@ export function parseMoneyToMinor(input: string): number | null {
 - [ ] **Шаг 4: Убедиться, что тесты проходят**
 
 Run: `npx vitest run lib/domain/money.test.ts`
-Expected: PASS, 9 тестов
+Expected: PASS, 16 тестов
 
 - [ ] **Шаг 5: Коммит**
 
@@ -496,16 +665,32 @@ git commit -m "feat: модуль денег в целых копейках"
 
 ```ts
 import { describe, expect, it } from "vitest"
-import { formatDate, formatDateTime, MOSCOW_TZ, toDateInputValue } from "./dates"
+import {
+  formatDate,
+  formatDateTime,
+  MOSCOW_TZ,
+  parseDateInputValue,
+  toDateInputValue,
+} from "./dates"
 
 // 2026-08-26T21:30:00Z — это 27 августа 00:30 по Москве.
 // Тест намеренно берёт момент, где московская дата отличается от UTC:
 // на любом другом браузер и сервер совпали бы, и ошибка зоны прошла бы мимо.
 const late = new Date("2026-08-26T21:30:00.000Z")
 
+// 2025-12-31T21:30:00Z — это 1 января 2026 года 00:30 по Москве.
+// Здесь переезжают разом день, месяц и год: ошибка в сборке даты по частям
+// на любом другом моменте выглядела бы правильной.
+const newYear = new Date("2025-12-31T21:30:00.000Z")
+
 describe("formatDate", () => {
   it("показывает московскую дату, а не UTC", () => {
     expect(formatDate(late)).toBe("27.08.2026")
+  })
+
+  it("переводит год на границе Нового года по Москве", () => {
+    expect(formatDate(newYear)).toBe("01.01.2026")
+    expect(toDateInputValue(newYear)).toBe("2026-01-01")
   })
 })
 
@@ -518,6 +703,53 @@ describe("formatDateTime", () => {
 describe("toDateInputValue", () => {
   it("отдаёт московскую дату для <input type=date>", () => {
     expect(toDateInputValue(late)).toBe("2026-08-27")
+  })
+
+  // <input type="date"> при неверном формате молча показывает пустое поле.
+  // Тест ловит это здесь, а не в браузере через две задачи.
+  it("отдаёт ровно тот формат, который принимает поле ввода", () => {
+    expect(toDateInputValue(late)).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(toDateInputValue(newYear)).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  })
+})
+
+describe("parseDateInputValue", () => {
+  it("читает то, что отдал toDateInputValue", () => {
+    const back = parseDateInputValue(toDateInputValue(late))
+    expect(back).not.toBeNull()
+    expect(toDateInputValue(back!)).toBe("2026-08-27")
+  })
+
+  // 31 февраля движок не бракует, а тихо переносит на 3 марта. Без сверки
+  // обратным форматированием в базу легла бы дата, которую не вводили.
+  it("отклоняет несуществующую дату, а не переносит её молча", () => {
+    expect(parseDateInputValue("2026-02-31")).toBeNull()
+    expect(parseDateInputValue("2026-13-01")).toBeNull()
+  })
+
+  it("отклоняет мусор и неполный формат", () => {
+    expect(parseDateInputValue("")).toBeNull()
+    expect(parseDateInputValue("не дата")).toBeNull()
+    expect(parseDateInputValue("2026-8-7")).toBeNull()
+  })
+
+  it("держит день при показе по Москве, а не съезжает на сутки", () => {
+    expect(toDateInputValue(parseDateInputValue("2026-01-01")!)).toBe(
+      "2026-01-01"
+    )
+    expect(formatDate(parseDateInputValue("2026-01-01")!)).toBe("01.01.2026")
+  })
+})
+
+// Контракт на громкий отказ: Intl бросает на невалидной дате, а не
+// возвращает строку «Invalid Date». Тест фиксирует это на случай, если
+// форматирование однажды перепишут.
+describe("невалидная дата", () => {
+  it("роняет форматирование, а не показывает мусор", () => {
+    const bad = new Date("не дата")
+    expect(() => formatDate(bad)).toThrow()
+    expect(() => formatDateTime(bad)).toThrow()
+    expect(() => toDateInputValue(bad)).toThrow()
   })
 })
 
@@ -558,6 +790,14 @@ const dateTimeFmt = new Intl.DateTimeFormat("ru-RU", {
   minute: "2-digit",
 })
 
+// Локаль здесь не важна: значение собирается из частей, а не из её вывода.
+const isoFmt = new Intl.DateTimeFormat("en-CA", {
+  timeZone: MOSCOW_TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+})
+
 /** «27.08.2026» по московскому времени. */
 export function formatDate(value: Date): string {
   return dateFmt.format(value)
@@ -568,22 +808,47 @@ export function formatDateTime(value: Date): string {
   return dateTimeFmt.format(value)
 }
 
-/** «2026-08-27» — значение для <input type="date">, тоже по Москве. */
+/**
+ * «2026-08-27» — значение для <input type="date">, тоже по Москве.
+ *
+ * Собирается из частей, а не из отформатированной строки. Приём «взять
+ * локаль en-CA, она выдаёт ISO» держится на совпадении: формат локали —
+ * не контракт, и однажды он поменяется. Цена ошибки тут выше обычной:
+ * <input type="date"> при неверном формате не ругается, а молча показывает
+ * пустое поле — искать причину будут в базе и в server action, а не здесь.
+ */
 export function toDateInputValue(value: Date): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: MOSCOW_TZ,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(value)
-  return parts
+  const parts = isoFmt.formatToParts(value)
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? ""
+  return `${part("year")}-${part("month")}-${part("day")}`
+}
+
+/**
+ * Обратный разбор: «2026-08-27» из <input type="date"> → Date.
+ * null — строка не дата; вызывающий показывает ошибку формы.
+ *
+ * Момент берётся в полдень UTC, а не в полночь. Дата из поля — это
+ * московский день, и полночь по Москве в UTC уехала бы на предыдущие сутки.
+ * Полдень отстоит от обеих границ на двенадцать часов, и сдвиг зоны на три
+ * часа его через сутки не перебросит.
+ *
+ * Проверка обратным форматированием — не перестраховка: «2026-02-31»
+ * движок не бракует, а молча превращает в 3 марта. Без сверки в базу легла
+ * бы дата, которую никто не вводил, и заметить это было бы нечем.
+ */
+export function parseDateInputValue(value: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const date = new Date(`${value}T12:00:00.000Z`)
+  if (Number.isNaN(date.getTime())) return null
+  return toDateInputValue(date) === value ? date : null
 }
 ```
 
 - [ ] **Шаг 4: Убедиться, что тесты проходят**
 
 Run: `npx vitest run lib/domain/dates.test.ts`
-Expected: PASS, 4 теста
+Expected: PASS, 11 тестов
 
 - [ ] **Шаг 5: Коммит**
 
@@ -631,6 +896,9 @@ model User {
   role              Role
   // scrypt$<N>$<salt_hex>$<hash_hex>; null = вход невозможен
   passwordHash      String?
+  // Отключение учётной записи: вход закрыт, данные и журнал остаются.
+  // Удаления пользователей в приложении нет намеренно — удалённый автор
+  // записи в журнале аудита превратил бы историю в набор осиротевших строк.
   status            UserStatus @default(active)
   lastLoginAt       DateTime?  @db.Timestamptz(3)
   createdAt         DateTime   @default(now()) @db.Timestamptz(3)
@@ -644,6 +912,10 @@ model User {
 model AuditLog {
   id       String   @id @default(cuid())
   ts       DateTime @default(now()) @db.Timestamptz(3)
+  // Логин строкой, а не связь с User: журнал обязан пережить учётную запись.
+  // Это работает, пока логин не переименовывают и учётки не удаляют —
+  // ни того, ни другого в приложении нет. Появится переименование логина —
+  // journal разъедется с реальностью, и это надо будет решать здесь.
   actor    String
   action   String
   entity   String
@@ -663,6 +935,9 @@ model Expense {
   date        DateTime @db.Timestamptz(3)
   title       String
   amountMinor Int
+  // Строка, а не enum базы: список категорий живёт в lib/domain/expenses.ts
+  // и проверяется схемой Zod на записи. Синхронизация только ручная —
+  // переименуют категорию в коде, старые строки останутся с прежней.
   category    String
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
 
@@ -681,6 +956,11 @@ import { PrismaClient } from "@prisma/client"
 //
 // Клиент кладётся на globalThis: в dev Next перезагружает модули на каждой
 // правке, и без этого пул соединений рос бы до отказа базы.
+//
+// NODE_ENV читается здесь напрямую, а не через lib/env.ts, и это
+// единственное разрешённое исключение из правила о единственной точке.
+// Причина: NODE_ENV задаёт инструмент сборки, а не .env. В схему
+// конфигурации он не входит — там переменные, которые заполняет человек.
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient }
 
 export const prisma = globalForPrisma.prisma ?? new PrismaClient()
@@ -697,7 +977,17 @@ if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma
  * useActionState. Бросать — только для неожиданных сбоев, их ловит
  * app/error.tsx.
  */
-export type FormState = { error?: string; success?: string } | null
+export type FormState = {
+  error?: string
+  success?: string
+  /**
+   * Что человек ввёл. Возвращается вместе с ошибкой, чтобы форма показала
+   * это снова: React сбрасывает неконтролируемые поля после выполнения
+   * server action независимо от исхода, и без этого при каждой опечатке
+   * пришлось бы перенабирать всю форму заново.
+   */
+  values?: Record<string, string>
+} | null
 ```
 
 - [ ] **Шаг 4: Создать локальную базу и применить миграцию**
@@ -755,13 +1045,20 @@ export const AUTH_COOKIE = "apptemplate_session"
 
 - [ ] **Шаг 3: Перевести `cookie.ts` на `lib/env.ts`**
 
-`lib/auth/cookie.ts` в доноре читает `process.env.COOKIE_SECURE` напрямую. Заменить это на импорт из проверенной схемы:
+`lib/auth/cookie.ts` в доноре держит `secure: true` захардкоженным — у него
+оба контура давно под HTTPS, и переменной там нет вовсе. Шаблону так нельзя:
+локально контур работает по HTTP, а браузер Secure-куку по HTTP отбрасывает
+молча — вход просто не работал бы, не сообщая почему.
+
+Заменить на импорт из проверенной схемы:
 
 ```ts
 import { env } from "@/lib/env"
 ```
 
-и использовать `env.COOKIE_SECURE` вместо разбора строки на месте.
+и использовать `env.COOKIE_SECURE`. Схема уже требует `true` на боевом
+контуре и по умолчанию держит `false` локально, так что решение принято
+один раз и в одном месте.
 
 - [ ] **Шаг 4: Прогнать перенесённые тесты**
 
@@ -780,9 +1077,22 @@ git commit -m "feat: пароли, токен сессии, кука и огра
 ### Задача 8: Сессия, аудит, гейт
 
 **Files:**
-- Create: `lib/auth/session.ts`, `lib/auth/audit.ts`, `proxy.ts`
+- Create: `lib/domain/roles.ts`, `lib/auth/session.ts`, `lib/auth/audit.ts`, `proxy.ts`
 
-- [ ] **Шаг 1: `lib/auth/session.ts`**
+- [ ] **Шаг 1: `lib/domain/roles.ts`**
+
+Список ролей иначе повторился бы в четырёх местах: схеме Prisma, ранге прав
+здесь, схемах Zod и двух формах. Схему Prisma синхронизировать нечем — она
+на своём языке; остальное берёт значения отсюда.
+
+```ts
+/** Роли по возрастанию прав. Порядок значим: по нему сравниваются права. */
+export const ROLES = ["viewer", "editor", "admin"] as const
+
+export type RoleName = (typeof ROLES)[number]
+```
+
+- [ ] **Шаг 2: `lib/auth/session.ts`**
 
 ```ts
 import { cache } from "react"
@@ -792,6 +1102,7 @@ import type { Role } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import { env } from "@/lib/env"
 import { AUTH_COOKIE, verifySessionToken } from "@/lib/auth/token"
+import { ROLES, type RoleName } from "@/lib/domain/roles"
 
 export interface SessionUser {
   id: string
@@ -800,9 +1111,13 @@ export interface SessionUser {
   role: Role
 }
 
-// Ранг ролей. Сравнение по индексу, а не по строке: «больше прав»
-// иначе пришлось бы писать заново в каждом месте проверки.
-const RANK: Role[] = ["viewer", "editor", "admin"]
+// Ранг ролей — порядок в ROLES. Сравнение по индексу, а не по строке:
+// «больше прав» иначе пришлось бы выражать заново в каждой проверке.
+//
+// Аннотации типа здесь намеренно нет: выведенный литеральный тип заставляет
+// компилятор ругаться, если в схему добавят роль, а в ROLES забудут. С
+// аннотацией readonly string[] эта проверка гаснет.
+const RANK = ROLES
 
 /**
  * Пользователь текущей сессии или null. cache() держит один запрос к базе
@@ -813,14 +1128,20 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const claims = verifySessionToken(token, env.APP_AUTH_SECRET)
   if (!claims) return null
 
-  const user = await prisma.user.findUnique({ where: { id: claims.sub } })
+  // Токен несёт логин, а не идентификатор: роль и статус читаются из БД
+  // на каждом запросе, поэтому смена роли и отключение действуют сразу.
+  const user = await prisma.user.findUnique({ where: { login: claims.login } })
   if (!user || user.status !== "active") return null
 
   // Отзыв сессий: подпись у отозванной куки остаётся верной, поэтому
   // проверка обязана быть здесь, а не в гейте.
+  //
+  // issuedAt уже в миллисекундах — умножать не на что. Лишнее ×1000 сделало
+  // бы условие невыполнимым при любых данных, и отключение учётной записи
+  // перестало бы выгонять, продолжая выглядеть сделанным.
   if (
     user.sessionsValidFrom &&
-    claims.iat * 1000 < user.sessionsValidFrom.getTime()
+    claims.issuedAt < user.sessionsValidFrom.getTime()
   ) {
     return null
   }
@@ -834,16 +1155,33 @@ export async function requireUser(): Promise<SessionUser> {
   return user
 }
 
-export async function requireRole(min: Role): Promise<SessionUser> {
+export async function requireRole(min: RoleName): Promise<SessionUser> {
   const user = await requireUser()
-  if (RANK.indexOf(user.role) < RANK.indexOf(min)) redirect("/")
+  const need = RANK.indexOf(min)
+  const has = RANK.indexOf(user.role)
+
+  // Неизвестная роль — отказ, а не пропуск. Без этой проверки indexOf вернул
+  // бы -1, и условие «has < -1» оказалось бы ложным для любой существующей
+  // роли: разграничение пустило бы каждого вместо того, чтобы не пустить
+  // никого. Ошибка настройки обязана закрывать доступ, а не открывать.
+  if (need < 0 || has < 0 || has < need) {
+    // В журнал аудита не пишем — там мутации данных, а это отказ. Но в
+    // серверный лог попасть обязано: иначе о попытках обойти права не
+    // узнает никто, а посмотреть их можно только командой /logs.
+    console.warn(
+      `доступ отклонён: ${user.login} (${user.role}) требовалось ${min}`
+    )
+    redirect("/")
+  }
   return user
 }
 ```
 
-Если `SessionClaims` в перенесённом `token.ts` называет поля иначе, чем `sub` и `iat`, — привести обращения выше к тем именам, а не переписывать `token.ts`.
+Сигнатуры сверены с реальным `lib/auth/token.ts` после задачи 7:
+`SessionClaims` — это `{ login: string; rescue: boolean; issuedAt: number }`,
+где `issuedAt` в миллисекундах. Полей `sub` и `iat` там нет.
 
-- [ ] **Шаг 2: `lib/auth/audit.ts`**
+- [ ] **Шаг 3: `lib/auth/audit.ts`**
 
 ```ts
 import { prisma } from "@/lib/db"
@@ -872,7 +1210,7 @@ export async function writeAudit(
 }
 ```
 
-- [ ] **Шаг 3: `proxy.ts`**
+- [ ] **Шаг 4: `proxy.ts`**
 
 ```ts
 import { NextResponse, type NextRequest } from "next/server"
@@ -896,20 +1234,27 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Всё, кроме служебного (_next) и файлов со статикой (имена с точкой).
-  matcher: ["/((?!_next|.*\\..*).*)"],
+  // Всё, кроме служебного (_next) и статики с известным расширением.
+  //
+  // Расширения перечислены явно, а не «любой путь с точкой». Общее правило
+  // выводило бы из-под гейта каждый маршрут, где точка попала в сегмент —
+  // дробный идентификатор, версия, слаг с точкой, — и такой маршрут остался
+  // бы защищён только тем, что страница не забыла позвать requireUser.
+  matcher: [
+    "/((?!_next|.*\\.(?:ico|png|jpg|jpeg|gif|svg|webp|css|js|map|txt|woff2?)$).*)",
+  ],
 }
 ```
 
-- [ ] **Шаг 4: Проверка**
+- [ ] **Шаг 5: Проверка**
 
 Run: `npm run typecheck && npm run lint`
 Expected: PASS
 
-- [ ] **Шаг 5: Коммит**
+- [ ] **Шаг 6: Коммит**
 
 ```bash
-git add lib/auth/session.ts lib/auth/audit.ts proxy.ts
+git add lib/domain/roles.ts lib/auth/session.ts lib/auth/audit.ts proxy.ts
 git commit -m "feat: сессия, журнал аудита и гейт неавторизованных"
 ```
 
@@ -918,9 +1263,56 @@ git commit -m "feat: сессия, журнал аудита и гейт неа�
 ### Задача 9: Оболочка приложения
 
 **Files:**
-- Create: `app/layout.tsx`, `app/error.tsx`, `app/not-found.tsx`, `components/page-main.tsx`, `components/site-nav.tsx`, `components/theme-provider.tsx`
+- Create: `scripts/build-info.mjs`, `app/layout.tsx`, `app/error.tsx`, `app/global-error.tsx`, `app/not-found.tsx`, `components/page-main.tsx`, `components/site-nav.tsx`, `components/theme-provider.tsx`, `app/login/actions.ts`
 
-- [ ] **Шаг 1: `components/page-main.tsx`**
+`app/login/actions.ts` заводится здесь с одним экшеном `logout`: его
+импортирует `components/site-nav.tsx`, и без него не собирается ничего.
+Задача 10 дополнит файл входом, сохранив `logout` без изменений.
+
+```ts
+"use server"
+
+import { redirect } from "next/navigation"
+import { clearSessionCookie } from "@/lib/auth/cookie"
+
+export async function logout(): Promise<void> {
+  await clearSessionCookie()
+  redirect("/login")
+}
+```
+
+- [ ] **Шаг 1: `scripts/build-info.mjs`**
+
+```js
+import { execSync } from "node:child_process"
+import { mkdirSync, writeFileSync } from "node:fs"
+
+// Запускается в prebuild. Пишет то, что известно только в момент сборки:
+// какой коммит собран и когда. В рантайме к git не обращаемся — на сервере
+// сборка и запуск разнесены, и git там может быть недоступен процессу.
+
+function shortSha() {
+  try {
+    return execSync("git rev-parse --short HEAD", { encoding: "utf8" }).trim()
+  } catch {
+    return "unknown"
+  }
+}
+
+mkdirSync("var", { recursive: true })
+writeFileSync(
+  "var/build-info.json",
+  JSON.stringify({ commit: shortSha(), builtAt: new Date().toISOString() }, null, 2)
+)
+console.log("build-info: записан var/build-info.json")
+```
+
+Скрипт создаётся здесь, а не в задаче 15, где он понадобится по смыслу:
+`prebuild` в `package.json` ссылается на него с задачи 1, и до его появления
+`npm run build` падает с `MODULE_NOT_FOUND`. Сборка нужна раньше — начиная
+с этой задачи в приложении появляются страницы.
+
+- [ ] **Шаг 2: `components/page-main.tsx`**
 
 ```tsx
 import { cn } from "@/lib/utils"
@@ -945,7 +1337,7 @@ export function PageMain({
 }
 ```
 
-- [ ] **Шаг 2: `components/theme-provider.tsx`**
+- [ ] **Шаг 3: `components/theme-provider.tsx`**
 
 ```tsx
 "use client"
@@ -961,7 +1353,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 }
 ```
 
-- [ ] **Шаг 3: `components/site-nav.tsx`**
+- [ ] **Шаг 4: `components/site-nav.tsx`**
 
 ```tsx
 import Link from "next/link"
@@ -1014,10 +1406,11 @@ export function SiteNav({ user }: { user: SessionUser }) {
 }
 ```
 
-- [ ] **Шаг 4: `app/layout.tsx`**
+- [ ] **Шаг 5: `app/layout.tsx`**
 
 ```tsx
 import type { Metadata } from "next"
+import { unstable_rethrow } from "next/navigation"
 import { getSessionUser } from "@/lib/auth/session"
 import { SiteNav } from "@/components/site-nav"
 import { ThemeProvider } from "@/components/theme-provider"
@@ -1028,12 +1421,38 @@ export const metadata: Metadata = {
   description: "Внутреннее приложение",
 }
 
+/**
+ * Сессия в лейауте нужна только для навигации, поэтому её сбой не должен
+ * ронять страницу. При недоступной базе иначе не открылась бы и форма
+ * входа: человек увидел бы экран ошибки вместо страницы, на которой можно
+ * хотя бы прочитать, что происходит. Войти при упавшей базе всё равно
+ * нельзя — но «форма не принимает пароль» и «приложение не открывается»
+ * это разные аварии, и вторую диагностировать нечем.
+ *
+ * Проверку прав это не ослабляет: страницы зовут requireUser отдельно, и
+ * там сбой обязан быть громким.
+ */
+async function navUser() {
+  try {
+    return await getSessionUser()
+  } catch (e) {
+    // Next сообщает управляющими исключениями: «маршрут обязан быть
+    // динамическим», redirect, notFound. Широкий catch их съедает — и
+    // страница молча становится статической, начиная отдавать одну и ту же
+    // сессию всем. unstable_rethrow пропускает их дальше и оставляет нам
+    // только настоящие сбои.
+    unstable_rethrow(e)
+    console.error("layout: сессию прочитать не удалось", e)
+    return null
+  }
+}
+
 export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
-  const user = await getSessionUser()
+  const user = await navUser()
   return (
     <html lang="ru" suppressHydrationWarning>
       <body className="bg-background text-foreground antialiased">
@@ -1047,7 +1466,7 @@ export default async function RootLayout({
 }
 ```
 
-- [ ] **Шаг 5: `app/error.tsx`**
+- [ ] **Шаг 6: `app/error.tsx`**
 
 ```tsx
 "use client"
@@ -1081,7 +1500,52 @@ export default function Error({
 
 В этой версии Next используется `unstable_retry`, а не `reset`. Если сборка ругается на имя пропа — свериться с `node_modules/next/dist/docs/`, а не подставлять `reset` по памяти.
 
-- [ ] **Шаг 6: `app/not-found.tsx`**
+- [ ] **Шаг 7: `app/global-error.tsx`**
+
+`app/error.tsx` ловит сбои **внутри** лейаута. Сбой самого `RootLayout`
+происходит выше этой границы, и его не поймает ничто — Next покажет свой
+дефолтный экран с англоязычным стектрейсом. Для приложения, которое
+развивают доменные специалисты, это худший из возможных исходов.
+
+Этот файл заменяет корневой лейаут целиком, поэтому обязан сам отдавать
+`<html>` и `<body>`.
+
+```tsx
+"use client"
+
+// Последний рубеж: сбой самого корневого лейаута. app/error.tsx сюда не
+// достаёт — он оборачивает содержимое лейаута, а не сам лейаут. Без этого
+// файла человек увидел бы служебный экран Next со стектрейсом.
+//
+// Заменяет корневой лейаут целиком, поэтому html и body — свои. Токенов
+// темы здесь нет намеренно: если сломался лейаут, стили могли не доехать,
+// и страница обязана остаться читаемой без них.
+export default function GlobalError({
+  error,
+}: {
+  error: Error & { digest?: string }
+}) {
+  return (
+    <html lang="ru">
+      <body style={{ fontFamily: "system-ui, sans-serif", padding: "2rem" }}>
+        <h1 style={{ fontSize: "1.25rem", fontWeight: 500 }}>
+          Приложение не запустилось
+        </h1>
+        <p style={{ marginTop: "0.5rem" }}>
+          Сбой произошёл до того, как страница начала отрисовываться. Чаще
+          всего это недоступная база данных или неверные переменные окружения.
+        </p>
+        <p style={{ marginTop: "0.5rem" }}>
+          Покажи специалисту этот код: {error.digest ?? "без кода"}. Подробности
+          в журнале сервера — команда /logs.
+        </p>
+      </body>
+    </html>
+  )
+}
+```
+
+- [ ] **Шаг 8: `app/not-found.tsx`**
 
 ```tsx
 import Link from "next/link"
@@ -1099,15 +1563,15 @@ export default function NotFound() {
 }
 ```
 
-- [ ] **Шаг 7: Проверка**
+- [ ] **Шаг 9: Проверка**
 
 Run: `npm run typecheck && npm run lint`
 Expected: PASS
 
-- [ ] **Шаг 8: Коммит**
+- [ ] **Шаг 10: Коммит**
 
 ```bash
-git add app/layout.tsx app/error.tsx app/not-found.tsx components/page-main.tsx components/site-nav.tsx components/theme-provider.tsx
+git add scripts/build-info.mjs app/layout.tsx app/error.tsx app/global-error.tsx app/not-found.tsx components/page-main.tsx components/site-nav.tsx components/theme-provider.tsx
 git commit -m "feat: оболочка приложения — лейаут, навигация, тема, экраны ошибок"
 ```
 
@@ -1116,21 +1580,28 @@ git commit -m "feat: оболочка приложения — лейаут, н�
 ### Задача 10: Вход
 
 **Files:**
-- Create: `app/login/page.tsx`, `app/login/actions.ts`, `app/login/login-form.tsx`
+- Create: `app/login/page.tsx`, `app/login/login-form.tsx`
+- Modify: `app/login/actions.ts`
+
+`app/login/actions.ts` уже существует: задача 9 завела его с одним `logout`,
+потому что `components/site-nav.tsx` импортирует этот экшен, а без него не
+собиралось ничего. Тело `logout` там уже такое, как ниже, — **сохрани его
+без изменений**, иначе кнопка выхода в навигации перестанет работать.
 
 - [ ] **Шаг 1: `app/login/actions.ts`**
 
 ```ts
 "use server"
 
+import { headers } from "next/headers"
 import { redirect } from "next/navigation"
 import { z } from "zod"
+import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import type { FormState } from "@/lib/form"
 import { verifyPassword, hashPassword } from "@/lib/auth/password"
-import { createSessionToken } from "@/lib/auth/token"
 import { setSessionCookie, clearSessionCookie } from "@/lib/auth/cookie"
-import { BY_LOGIN, createLimiter } from "@/lib/auth/rate-limit"
+import { BY_ADDRESS, BY_LOGIN, createLimiter } from "@/lib/auth/rate-limit"
 import { writeAudit } from "@/lib/auth/audit"
 import { env } from "@/lib/env"
 
@@ -1139,28 +1610,87 @@ const schema = z.object({
   password: z.string().min(1, "Укажи пароль"),
 })
 
-const limiter = createLimiter(BY_LOGIN)
+// Два счётчика, а не один. По логину строго — не дать подобрать пароль
+// конкретному человеку. По адресу мягко — за одним адресом стоит NAT, и
+// жёсткий порог оставил бы без входа весь офис из-за чужих опечаток.
+const byLogin = createLimiter(BY_LOGIN)
+const byAddress = createLimiter(BY_ADDRESS)
 
 // Один текст на «нет такого логина» и «неверный пароль». Разные тексты
 // подсказывают подбирающему, какие логины существуют.
 const REFUSED = "Неверный логин или пароль"
 
+// Отказ занимает не меньше этого времени. Без выравнивания время ответа
+// само выдаёт, существует ли логин: на существующем считается scrypt
+// (десятки миллисекунд), на несуществующем происходит ранний выход.
+const REJECT_DELAY_MS = 400
+
+function minutes(ms: number): number {
+  return Math.max(1, Math.ceil(ms / 60_000))
+}
+
+/** Отказ с выровненным временем ответа и сохранением введённого логина. */
+async function refuse(
+  started: number,
+  message: string,
+  login: string
+): Promise<FormState> {
+  const spent = Date.now() - started
+  if (spent < REJECT_DELAY_MS) {
+    await new Promise((done) => setTimeout(done, REJECT_DELAY_MS - spent))
+  }
+  return { error: message, values: { login } }
+}
+
+/**
+ * Адрес клиента. Берётся X-Real-IP, который nginx ставит из $remote_addr —
+ * то есть из адреса сокета, подделать его через заголовок нельзя.
+ *
+ * X-Forwarded-For для этого не годится: nginx дописывает реальный адрес в
+ * конец уже пришедшей цепочки, а не заменяет её. Значит первый сегмент —
+ * это то, что прислал сам клиент, и счётчик по адресу обходился бы сменой
+ * заголовка на каждом запросе. Если читать XFF, то только последний
+ * сегмент — он проставлен прокси.
+ */
+async function clientAddress(): Promise<string> {
+  const h = await headers()
+  const real = h.get("x-real-ip")?.trim()
+  if (real) return real
+  const chain = h.get("x-forwarded-for")
+  return chain?.split(",").pop()?.trim() || "unknown"
+}
+
 export async function login(
   _prev: FormState,
   formData: FormData
 ): Promise<FormState> {
+  const started = Date.now()
   const parsed = schema.safeParse({
     login: formData.get("login"),
     password: formData.get("password"),
   })
+  // Возврат до выравнивания времени — единственный такой путь, и он
+  // безопасен: ветка срабатывает только на форме самих данных (пустое
+  // поле), до любого обращения к базе и до упоминания конкретной учётной
+  // записи. По времени отсюда узнаётся лишь то, что отправитель и так
+  // знает — прислал ли он пустое поле.
   if (!parsed.success) {
-    return { error: parsed.error.issues[0].message }
+    return {
+      error: parsed.error.issues[0].message,
+      values: { login: String(formData.get("login") ?? "") },
+    }
   }
 
   const login = parsed.data.login.toLowerCase()
+  const address = await clientAddress()
 
-  if (!limiter.allow(login)) {
-    return { error: "Слишком много попыток. Подожди немного и попробуй снова" }
+  const wait = Math.max(byLogin.retryAfter(login), byAddress.retryAfter(address))
+  if (wait > 0) {
+    return refuse(
+      started,
+      `Слишком много попыток. Попробуй через ${minutes(wait)} мин.`,
+      login
+    )
   }
 
   await bootstrapOwnerIfEmpty()
@@ -1172,17 +1702,27 @@ export async function login(
     !user.passwordHash ||
     !verifyPassword(parsed.data.password, user.passwordHash)
   ) {
-    limiter.fail(login)
-    return { error: REFUSED }
+    // Блокировка обязана быть видна снаружи: журнал аудита пишет мутации,
+    // а это отказ. Без строки в серверном логе о переборе не узнает никто —
+    // смотреть его можно только командой /logs.
+    if (byLogin.fail(login)) {
+      console.warn(`вход заблокирован по логину: ${login}`)
+    }
+    if (byAddress.fail(address)) {
+      console.warn(`вход заблокирован по адресу: ${address}`)
+    }
+    return refuse(started, REFUSED, login)
   }
 
-  limiter.reset(login)
+  byLogin.reset(login)
+  byAddress.reset(address)
   await prisma.user.update({
     where: { id: user.id },
     data: { lastLoginAt: new Date() },
   })
-  const token = createSessionToken(user.id, env.APP_AUTH_SECRET)
-  await setSessionCookie(token)
+  // setSessionCookie сама собирает и подписывает токен: место, где решается
+  // срок жизни и флаги куки, в проекте ровно одно.
+  await setSessionCookie(user.login, env.APP_AUTH_SECRET)
   await writeAudit(user.login, "login", "User", user.id)
   redirect("/")
 }
@@ -1197,22 +1737,49 @@ export async function logout(): Promise<void> {
  * Так первый вход возможен без ручного захода в базу, а на живом
  * контуре с людьми переменные уже ничего не делают.
  */
+let tableKnownNonEmpty = false
+
 async function bootstrapOwnerIfEmpty(): Promise<void> {
+  // Один процесс на контур, поэтому флага в памяти достаточно: после
+  // первого же непустого ответа лишний запрос на каждый вход не нужен.
+  if (tableKnownNonEmpty) return
+
   const { APP_BOOTSTRAP_LOGIN, APP_BOOTSTRAP_PASSWORD, APP_BOOTSTRAP_NAME } = env
   if (!APP_BOOTSTRAP_LOGIN || !APP_BOOTSTRAP_PASSWORD) return
-  if ((await prisma.user.count()) > 0) return
-  await prisma.user.create({
-    data: {
-      login: APP_BOOTSTRAP_LOGIN.toLowerCase(),
-      name: APP_BOOTSTRAP_NAME ?? "Владелец",
-      role: "admin",
-      passwordHash: hashPassword(APP_BOOTSTRAP_PASSWORD),
-    },
-  })
+  if ((await prisma.user.count()) > 0) {
+    tableKnownNonEmpty = true
+    return
+  }
+
+  try {
+    await prisma.user.create({
+      data: {
+        login: APP_BOOTSTRAP_LOGIN.toLowerCase(),
+        name: APP_BOOTSTRAP_NAME ?? "Владелец",
+        role: "admin",
+        passwordHash: hashPassword(APP_BOOTSTRAP_PASSWORD),
+      },
+    })
+  } catch (e) {
+    // Два одновременных входа на пустой базе видят count() == 0 оба, и
+    // второй упирается в уникальный индекс. Это не авария: запись уже
+    // создана, продолжаем вход обычным путём. Без перехвата человек,
+    // дважды нажавший «Войти» на чистом контуре, получил бы падение.
+    if (
+      !(e instanceof Prisma.PrismaClientKnownRequestError) ||
+      e.code !== "P2002"
+    ) {
+      throw e
+    }
+  }
+  tableKnownNonEmpty = true
 }
 ```
 
-Сигнатуры `createSessionToken` и `limiter` брать из перенесённых модулей (`lib/auth/token.ts`, `lib/auth/rate-limit.ts`). Если методы лимитера называются иначе — использовать их имена, модуль не переписывать.
+Сигнатуры сверены с реальными модулями после задачи 7:
+`setSessionCookie(login, secret, rescue = false)` сама собирает токен;
+у `Limiter` методы `retryAfter(key)` (миллисекунды до разблокировки, 0 —
+пускаем), `fail(key)`, `reset(key)`, `size()`. Метода `allow` там нет.
 
 - [ ] **Шаг 2: `app/login/login-form.tsx`**
 
@@ -1235,7 +1802,21 @@ export function LoginForm() {
     <form action={action} className="flex w-full max-w-sm flex-col gap-4">
       <div className="flex flex-col gap-2">
         <Label htmlFor="login">Логин</Label>
-        <Input id="login" name="login" autoComplete="username" autoFocus />
+        {/*
+          key привязан к значению: defaultValue применяется только при
+          монтировании, и без пересоздания поля Base UI предупреждает о
+          смене значения у неконтролируемого контрола, а показанное не
+          обновляется. Контролируемое поле здесь было бы дороже: состояние
+          ради одного случая — вернуть введённое после отказа.
+        */}
+        <Input
+          key={state?.values?.login ?? ""}
+          id="login"
+          name="login"
+          autoComplete="username"
+          autoFocus
+          defaultValue={state?.values?.login ?? ""}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="password">Пароль</Label>
@@ -1262,7 +1843,7 @@ export function LoginForm() {
 - [ ] **Шаг 3: `app/login/page.tsx`**
 
 ```tsx
-import { redirect } from "next/navigation"
+import { redirect, unstable_rethrow } from "next/navigation"
 import { getSessionUser } from "@/lib/auth/session"
 import { PageMain } from "@/components/page-main"
 import { LoginForm } from "./login-form"
@@ -1270,7 +1851,21 @@ import { LoginForm } from "./login-form"
 export default async function LoginPage() {
   // Проверка живёт здесь, а не в гейте: здесь есть база, и отозванная
   // сессия не создаёт петлю редиректов.
-  if (await getSessionUser()) redirect("/")
+  //
+  // Сбой чтения сессии здесь не громкий — в отличие от остальных страниц.
+  // Это единственная страница, которая обязана открыться, когда сломано
+  // всё остальное: проверка нужна лишь чтобы увести уже вошедшего, и если
+  // ответа нет, показать форму безопаснее, чем отдать 500 без объяснений.
+  // Войти при упавшей базе всё равно нельзя — но человек увидит внятную
+  // ошибку в форме, а не пустой экран.
+  let signedIn = false
+  try {
+    signedIn = (await getSessionUser()) !== null
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error("login: сессию прочитать не удалось", e)
+  }
+  if (signedIn) redirect("/")
 
   return (
     <PageMain className="flex min-h-svh flex-col items-center justify-center">
@@ -1298,7 +1893,16 @@ git commit -m "feat: вход по логину с ограничением по
 ### Задача 11: Учётные записи и роли
 
 **Files:**
-- Create: `app/users/page.tsx`, `app/users/actions.ts`, `app/users/user-form.tsx`
+- Create: `app/users/page.tsx`, `app/users/actions.ts`, `app/users/user-form.tsx`, `app/users/role-cell.tsx`, `app/users/status-cell.tsx`
+
+`lib/domain/roles.ts` уже существует — он создан в задаче 8, потому что
+ранг прав в `lib/auth/session.ts` берётся оттуда же.
+
+**Каждая страница и каждое действие здесь начинаются с `requireRole("admin")`.**
+Гейт `proxy.ts` проверяет только подпись куки: отключённый пользователь и
+пользователь с недостаточной ролью его проходят. Забытый вызов означает
+открытый экран, и заметить это снаружи нечем — кроме e2e из задачи 18,
+который обходит все маршруты навигации без прав.
 
 - [ ] **Шаг 1: `app/users/actions.ts`**
 
@@ -1310,8 +1914,9 @@ import { z } from "zod"
 import { prisma } from "@/lib/db"
 import type { FormState } from "@/lib/form"
 import { requireRole } from "@/lib/auth/session"
-import { hashPassword } from "@/lib/auth/password"
+import { hashPassword, validatePassword } from "@/lib/auth/password"
 import { writeAudit } from "@/lib/auth/audit"
+import { ROLES } from "@/lib/domain/roles"
 
 const createSchema = z.object({
   login: z
@@ -1321,8 +1926,8 @@ const createSchema = z.object({
     .min(2, "Логин короче двух символов")
     .regex(/^[a-z0-9._-]+$/, "Логин — латиница, цифры, точка, дефис, подчёркивание"),
   name: z.string().trim().min(1, "Укажи имя"),
-  role: z.enum(["viewer", "editor", "admin"]),
-  password: z.string().min(8, "Пароль короче восьми символов"),
+  role: z.enum(ROLES),
+  password: z.string(),
 })
 
 export async function createUser(
@@ -1330,18 +1935,34 @@ export async function createUser(
   formData: FormData
 ): Promise<FormState> {
   const actor = await requireRole("admin")
+  // Введённое возвращается вместе с любой ошибкой: React сбрасывает
+  // неконтролируемые поля после server action, и без этого форму из
+  // четырёх полей пришлось бы набирать заново из-за одной опечатки.
+  // Пароль не возвращаем никогда — он не должен уезжать обратно в разметку.
+  const values = {
+    login: String(formData.get("login") ?? ""),
+    name: String(formData.get("name") ?? ""),
+  }
   const parsed = createSchema.safeParse({
     login: formData.get("login"),
     name: formData.get("name"),
     role: formData.get("role"),
     password: formData.get("password"),
   })
-  if (!parsed.success) return { error: parsed.error.issues[0].message }
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0].message, values }
+  }
+
+  // Политика пароля — из lib/auth/password.ts, а не длиной в схеме Zod.
+  // Иначе правило «пароль из одних цифр не годится» существовало бы только
+  // в модуле, а форма, которая заводит учётные записи, его не применяла бы.
+  const passwordError = validatePassword(parsed.data.password)
+  if (passwordError) return { error: passwordError, values }
 
   const exists = await prisma.user.findUnique({
     where: { login: parsed.data.login },
   })
-  if (exists) return { error: "Такой логин уже занят" }
+  if (exists) return { error: "Такой логин уже занят", values }
 
   const user = await prisma.user.create({
     data: {
@@ -1359,7 +1980,12 @@ export async function createUser(
 
 const roleSchema = z.object({
   id: z.string().min(1),
-  role: z.enum(["viewer", "editor", "admin"]),
+  role: z.enum(ROLES),
+})
+
+const statusSchema = z.object({
+  id: z.string().min(1),
+  status: z.enum(["active", "disabled"]),
 })
 
 export async function changeRole(
@@ -1385,6 +2011,50 @@ export async function changeRole(
   revalidatePath("/users")
   return { success: "Роль изменена" }
 }
+
+export async function changeStatus(
+  _prev: FormState,
+  formData: FormData
+): Promise<FormState> {
+  const actor = await requireRole("admin")
+  const parsed = statusSchema.safeParse({
+    id: formData.get("id"),
+    status: formData.get("status"),
+  })
+  if (!parsed.success) return { error: "Неверные данные" }
+
+  if (parsed.data.id === actor.id && parsed.data.status === "disabled") {
+    return { error: "Нельзя отключить самого себя" }
+  }
+
+  const disabling = parsed.data.status === "disabled"
+  const user = await prisma.user.update({
+    where: { id: parsed.data.id },
+    data: {
+      status: parsed.data.status,
+      // Отключение обязано выгонять немедленно. Без этой отметки человек
+      // с уже выданной кукой продолжал бы работать до её истечения — то
+      // есть отключение выглядело бы сделанным, ничего не сделав.
+      // sessionsValidFrom проверяет getSessionUser при каждом запросе.
+      //
+      // При возврате доступа отметка НЕ снимается, и undefined здесь
+      // означает «не трогать», а не «очистить». Это осознанно: сессии,
+      // отозванные при отключении, обязаны остаться мёртвыми — иначе
+      // старая кука ожила бы вместе с учётной записью, и отключение
+      // переставало бы что-либо гарантировать задним числом. Человек
+      // входит заново, это одно действие.
+      sessionsValidFrom: disabling ? new Date() : undefined,
+    },
+  })
+  await writeAudit(
+    actor.login,
+    disabling ? "disable" : "enable",
+    "User",
+    user.id
+  )
+  revalidatePath("/users")
+  return { success: disabling ? "Учётная запись отключена" : "Доступ возвращён" }
+}
 ```
 
 Проверка «нельзя разжаловать себя» — не украшение: единственный администратор, снявший себе права, запирает раздел навсегда, и починить это можно только через `psql`.
@@ -1399,6 +2069,14 @@ import { createUser } from "./actions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { ROLES } from "@/lib/domain/roles"
 import type { FormState } from "@/lib/form"
 
 export function UserForm() {
@@ -1410,24 +2088,41 @@ export function UserForm() {
     <form action={action} className="flex flex-col gap-4 sm:flex-row sm:items-end">
       <div className="flex flex-col gap-2">
         <Label htmlFor="login">Логин</Label>
-        <Input id="login" name="login" />
+        <Input
+          key={state?.values?.login ?? ""}
+          id="login"
+          name="login"
+          defaultValue={state?.values?.login ?? ""}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="name">Имя</Label>
-        <Input id="name" name="name" />
+        <Input
+          key={state?.values?.name ?? ""}
+          id="name"
+          name="name"
+          defaultValue={state?.values?.name ?? ""}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="role">Роль</Label>
-        <select
-          id="role"
-          name="role"
-          defaultValue="viewer"
-          className="h-9 rounded-md border border-border bg-background px-3 text-sm"
-        >
-          <option value="viewer">viewer</option>
-          <option value="editor">editor</option>
-          <option value="admin">admin</option>
-        </select>
+        {/*
+          Примитив реестра, а не нативный <select>: правило проекта запрещает
+          самописные аналоги того, что есть в shadcn. Base UI отдаёт значение
+          в FormData через проп name на Root — обходных путей не нужно.
+        */}
+        <Select name="role" defaultValue="viewer">
+          <SelectTrigger id="role" className="w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {ROLES.map((r) => (
+              <SelectItem key={r} value={r}>
+                {r}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="password">Пароль</Label>
@@ -1449,7 +2144,109 @@ export function UserForm() {
 }
 ```
 
-- [ ] **Шаг 3: `app/users/page.tsx`**
+- [ ] **Шаг 3: `app/users/role-cell.tsx`**
+
+Экран, который показывает роль, но не даёт её изменить, оставил бы
+`changeRole` мёртвым кодом — а мёртвый код в шаблоне через месяц выглядит
+как незаконченная фича, и кто-нибудь начнёт её «доделывать».
+
+```tsx
+"use client"
+
+import { useActionState } from "react"
+import { changeRole } from "./actions"
+import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { ROLES } from "@/lib/domain/roles"
+import type { FormState } from "@/lib/form"
+
+export function RoleCell({ id, role }: { id: string; role: string }) {
+  const [state, action, pending] = useActionState<FormState, FormData>(
+    changeRole,
+    null
+  )
+  return (
+    <form action={action} className="flex items-center gap-2">
+      <input type="hidden" name="id" value={id} />
+      {/*
+        key привязан к значению: после смены роли revalidatePath
+        перерисовывает страницу, но строка таблицы не размонтируется —
+        тот же Select получает изменившийся defaultValue, и Base UI
+        предупреждает о смене значения у неконтролируемого контрола.
+      */}
+      <Select key={role} name="role" defaultValue={role}>
+        <SelectTrigger className="w-32">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {ROLES.map((r) => (
+            <SelectItem key={r} value={r}>
+              {r}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button type="submit" variant="ghost" size="sm" disabled={pending}>
+        Сохранить
+      </Button>
+      {state?.error ? (
+        <span role="alert" className="text-sm text-destructive">
+          {state.error}
+        </span>
+      ) : null}
+    </form>
+  )
+}
+```
+
+- [ ] **Шаг 4: `app/users/status-cell.tsx`**
+
+Без этого экрана `status` и `sessionsValidFrom` в схеме остаются
+недостижимыми: бейдж их показывает, а выставить нечем. Отключить
+уволившегося было бы можно только через `psql`.
+
+```tsx
+"use client"
+
+import { useActionState } from "react"
+import { changeStatus } from "./actions"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import type { FormState } from "@/lib/form"
+
+export function StatusCell({ id, status }: { id: string; status: string }) {
+  const [state, action, pending] = useActionState<FormState, FormData>(
+    changeStatus,
+    null
+  )
+  const active = status === "active"
+  return (
+    <form action={action} className="flex items-center gap-2">
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="status" value={active ? "disabled" : "active"} />
+      <Badge variant={active ? "secondary" : "outline"}>
+        {active ? "активна" : "отключена"}
+      </Badge>
+      <Button type="submit" variant="ghost" size="sm" disabled={pending}>
+        {active ? "Отключить" : "Вернуть доступ"}
+      </Button>
+      {state?.error ? (
+        <span role="alert" className="text-sm text-destructive">
+          {state.error}
+        </span>
+      ) : null}
+    </form>
+  )
+}
+```
+
+- [ ] **Шаг 5: `app/users/page.tsx`**
 
 ```tsx
 import { prisma } from "@/lib/db"
@@ -1464,6 +2261,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { RoleCell } from "./role-cell"
+import { StatusCell } from "./status-cell"
 import { UserForm } from "./user-form"
 
 export default async function UsersPage() {
@@ -1481,6 +2280,7 @@ export default async function UsersPage() {
           <TableRow>
             <TableHead>Логин</TableHead>
             <TableHead>Имя</TableHead>
+            <TableHead>Статус</TableHead>
             <TableHead>Роль</TableHead>
             <TableHead>Последний вход</TableHead>
           </TableRow>
@@ -1490,7 +2290,12 @@ export default async function UsersPage() {
             <TableRow key={u.id}>
               <TableCell>{u.login}</TableCell>
               <TableCell>{u.name}</TableCell>
-              <TableCell>{u.role}</TableCell>
+              <TableCell>
+                <StatusCell id={u.id} status={u.status} />
+              </TableCell>
+              <TableCell>
+                <RoleCell id={u.id} role={u.role} />
+              </TableCell>
               <TableCell>
                 {u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "—"}
               </TableCell>
@@ -1503,12 +2308,12 @@ export default async function UsersPage() {
 }
 ```
 
-- [ ] **Шаг 4: Проверка**
+- [ ] **Шаг 6: Проверка**
 
 Run: `npm run typecheck && npm run lint`
 Expected: PASS
 
-- [ ] **Шаг 5: Коммит**
+- [ ] **Шаг 7: Коммит**
 
 ```bash
 git add app/users
@@ -1566,6 +2371,18 @@ export default async function AuditPage() {
           </TableRow>
         </TableHeader>
         <TableBody>
+          {/*
+            Пустая таблица из одних заголовков читается как поломка. Строка
+            о том, что записей нет, отличает «пусто» от «сломано» — на
+            свежем контуре это первое, что увидит человек.
+          */}
+          {rows.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={5} className="text-muted-foreground">
+                Записей пока нет.
+              </TableCell>
+            </TableRow>
+          ) : null}
           {rows.map((r) => (
             <TableRow key={r.id}>
               <TableCell>{formatDateTime(r.ts)}</TableCell>
@@ -1621,10 +2438,30 @@ const rows = [
 
 describe("totalByCategory", () => {
   it("складывает копейки внутри категории", () => {
-    expect(totalByCategory(rows)).toEqual([
-      { category: "Оборудование", amountMinor: 40000, share: 0.76 },
-      { category: "Софт", amountMinor: 12550, share: 0.24 },
+    const result = totalByCategory(rows)
+    expect(result.map((r) => [r.category, r.amountMinor])).toEqual([
+      ["Оборудование", 40000],
+      ["Софт", 12550],
     ])
+    expect(result[0].share).toBeCloseTo(40000 / 52550, 10)
+    expect(result[1].share).toBeCloseTo(12550 / 52550, 10)
+  })
+
+  // Домен округления не делает, поэтому доли складываются в единицу точно.
+  // Если округление однажды переедет сюда, этот тест упадёт — и правильно:
+  // на восьми категориях округлённые доли дают 104%.
+  it("доли складываются в единицу", () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({
+      amountMinor: 100,
+      category: `К${i}`,
+    }))
+    const sum = totalByCategory(many).reduce((acc, r) => acc + r.share, 0)
+    expect(sum).toBeCloseTo(1, 10)
+  })
+
+  it("на одной записи отдаёт долю единицей", () => {
+    expect(totalByCategory([{ amountMinor: 12345, category: "Софт" }])[0].share)
+      .toBe(1)
   })
 
   it("сортирует по убыванию суммы, а не по алфавиту", () => {
@@ -1693,10 +2530,31 @@ export interface ExpenseRow {
   category: string
 }
 
+/**
+ * Доли осмысленны, пока суммы одного знака. На возвратах доля перестаёт
+ * быть долей: при тратах 10 000 и возврате 3 000 итог 7 000, и категория
+ * трат получает 143%, а категория возврата — минус 43%. Полный возврат даёт
+ * итог ноль, и функция вернёт пустой список.
+ *
+ * Здесь это не проверяется намеренно: суммы приходят из server action, где
+ * отрицательные и нулевые уже отклонены с сообщением формы. Появятся
+ * возвраты как отдельная сущность — считать их долю придётся иначе, и
+ * решать это надо будет там, а не подпирать здесь.
+ */
+
 export interface CategoryTotal {
   category: string
   amountMinor: number
-  /** Доля от общей суммы, 0…1, округлённая до сотых. */
+  /**
+   * Доля от общей суммы, 0…1. **Не округляется.**
+   *
+   * Округление — решение о показе, а не о расчёте, и в домене ему не место.
+   * Округляя здесь, мы получали бы доли, которые в сумме дают не единицу:
+   * три равные категории превращались бы в 33% + 33% + 33% = 99%, а восемь —
+   * в 104%. Экран округляет одно число в момент показа, и никто не
+   * складывает проценты глазами; домен, округливший заранее, врал бы всем
+   * своим потребителям сразу, включая будущие отчёты и выгрузки.
+   */
   share: number
 }
 
@@ -1718,7 +2576,7 @@ export function totalByCategory(rows: ExpenseRow[]): CategoryTotal[] {
     .map(([category, amountMinor]) => ({
       category,
       amountMinor,
-      share: Math.round((amountMinor / all) * 100) / 100,
+      share: amountMinor / all,
     }))
     .sort((a, b) => b.amountMinor - a.amountMinor)
 }
@@ -1727,7 +2585,7 @@ export function totalByCategory(rows: ExpenseRow[]): CategoryTotal[] {
 - [ ] **Шаг 4: Убедиться, что тесты проходят**
 
 Run: `npx vitest run lib/domain/expenses.test.ts`
-Expected: PASS, 8 тестов
+Expected: PASS, 10 тестов
 
 - [ ] **Шаг 5: Коммит**
 
@@ -1754,13 +2612,18 @@ import { prisma } from "@/lib/db"
 import type { FormState } from "@/lib/form"
 import { requireRole } from "@/lib/auth/session"
 import { writeAudit } from "@/lib/auth/audit"
-import { parseMoneyToMinor } from "@/lib/domain/money"
+import { parseDateInputValue } from "@/lib/domain/dates"
+import {
+  MAX_AMOUNT_MINOR,
+  formatMoney,
+  parseMoneyToMinor,
+} from "@/lib/domain/money"
 import { CATEGORIES } from "@/lib/domain/expenses"
 
 // Деньги приходят строкой из формы. Разбор — только parseMoneyToMinor:
 // Number("12,34") даёт NaN, и через float сумма всё равно поехала бы.
 const schema = z.object({
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Укажи дату"),
+  date: z.string(),
   title: z.string().trim().min(1, "Укажи назначение"),
   category: z.enum(CATEGORIES),
   amount: z.string(),
@@ -1771,26 +2634,58 @@ export async function createExpense(
   formData: FormData
 ): Promise<FormState> {
   const actor = await requireRole("editor")
+  const values = {
+    date: String(formData.get("date") ?? ""),
+    title: String(formData.get("title") ?? ""),
+    category: String(formData.get("category") ?? ""),
+    amount: String(formData.get("amount") ?? ""),
+  }
+  // Схема читает из formData, а не из values: values уже прогнаны через
+  // String(), и на этом теряется возможность отличить строку от файла или
+  // отсутствующего поля. Упрощать до safeParse(values) не надо — проверка
+  // типов ослабнет незаметно.
   const parsed = schema.safeParse({
     date: formData.get("date"),
     title: formData.get("title"),
     category: formData.get("category"),
     amount: formData.get("amount"),
   })
-  if (!parsed.success) return { error: parsed.error.issues[0].message }
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0].message, values }
+  }
 
   // Сумма разбирается отдельно, а не цепочкой transform+refine внутри схемы:
   // так сообщение об ошибке пишется там же, где принимается решение,
   // и тип на выходе остаётся числом без хитростей вывода типов.
+  // Разбор даты — через доменный модуль, а не new Date по месту: строка
+  // «2026-02-31» проходит проверку формата, но движок молча переносит её
+  // на 3 марта. parseDateInputValue такую сверку делает.
+  const date = parseDateInputValue(parsed.data.date)
+  if (date === null) {
+    // Введённое эхом в тексте ошибки, а не только в values: поле
+    // type="date" не умеет показать невалидную строку — браузер отдаёт
+    // пустое значение. Без эха человек видит пустое поле и сообщение,
+    // которому нечего пояснять.
+    return { error: `Дата «${values.date}» не похожа на дату`, values }
+  }
+
   const amountMinor = parseMoneyToMinor(parsed.data.amount)
-  if (amountMinor === null) return { error: "Сумма не похожа на число" }
-  if (amountMinor <= 0) return { error: "Сумма должна быть больше нуля" }
+  if (amountMinor === null) return { error: "Сумма не похожа на число", values }
+  if (amountMinor <= 0) return { error: "Сумма должна быть больше нуля", values }
+  // Граница не выдумана: amountMinor хранится как Int, а это int4 в
+  // PostgreSQL — 2 147 483 647 копеек. Без этой проверки сумма прошла бы
+  // разбор и упала в базе ошибкой драйвера, которую специалисту читать
+  // нечем. Нужны суммы больше — это BigInt в схеме, отдельное решение.
+  if (amountMinor > MAX_AMOUNT_MINOR) {
+    return {
+      error: `Сумма больше предельной (${formatMoney(MAX_AMOUNT_MINOR)})`,
+      values,
+    }
+  }
 
   const expense = await prisma.expense.create({
     data: {
-      // Дата из <input type="date"> — московский день; полдень UTC
-      // держит его тем же днём в любой зоне показа.
-      date: new Date(`${parsed.data.date}T12:00:00.000Z`),
+      date,
       title: parsed.data.title,
       category: parsed.data.category,
       amountMinor,
@@ -1818,6 +2713,13 @@ import { createExpense } from "./actions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { CATEGORIES } from "@/lib/domain/expenses"
 import type { FormState } from "@/lib/form"
 
@@ -1833,30 +2735,52 @@ export function ExpenseForm({ today }: { today: string }) {
     >
       <div className="flex flex-col gap-2">
         <Label htmlFor="date">Дата</Label>
-        <Input id="date" name="date" type="date" defaultValue={today} />
+        <Input
+          key={state?.values?.date || today}
+          id="date"
+          name="date"
+          type="date"
+          defaultValue={state?.values?.date || today}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="title">Назначение</Label>
-        <Input id="title" name="title" />
+        <Input
+          key={state?.values?.title ?? ""}
+          id="title"
+          name="title"
+          defaultValue={state?.values?.title ?? ""}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="category">Категория</Label>
-        <select
-          id="category"
+        <Select
+          key={state?.values?.category || CATEGORIES[0]}
           name="category"
-          defaultValue={CATEGORIES[0]}
-          className="h-9 rounded-md border border-border bg-background px-3 text-sm"
+          defaultValue={state?.values?.category || CATEGORIES[0]}
         >
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger id="category" className="w-48">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {CATEGORIES.map((c) => (
+              <SelectItem key={c} value={c}>
+                {c}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="amount">Сумма</Label>
-        <Input id="amount" name="amount" inputMode="decimal" placeholder="1 234,56" />
+        <Input
+          key={state?.values?.amount ?? ""}
+          id="amount"
+          name="amount"
+          inputMode="decimal"
+          placeholder="1 234,56"
+          defaultValue={state?.values?.amount ?? ""}
+        />
       </div>
       <Button type="submit" disabled={pending}>
         Добавить
@@ -1883,6 +2807,12 @@ import { formatDate, toDateInputValue } from "@/lib/domain/dates"
 import { formatMoney } from "@/lib/domain/money"
 import { total, totalByCategory } from "@/lib/domain/expenses"
 import { PageMain } from "@/components/page-main"
+import {
+  Card,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import {
   Table,
   TableBody,
@@ -1916,20 +2846,32 @@ export default async function ExpensesPage() {
         </div>
       ) : null}
 
-      <div className="mt-8 flex flex-wrap gap-6">
-        <div>
-          <div className="text-sm text-muted-foreground">Всего</div>
-          <div className="text-lg font-medium">{formatMoney(total(rows))}</div>
-        </div>
+      <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card>
+          <CardHeader>
+            <CardDescription>Всего</CardDescription>
+            <CardTitle className="text-lg">{formatMoney(total(rows))}</CardTitle>
+          </CardHeader>
+        </Card>
         {byCategory.map((c) => (
-          <div key={c.category}>
-            <div className="text-sm text-muted-foreground">
-              {c.category} · {Math.round(c.share * 100)}%
-            </div>
-            <div className="text-lg font-medium">
-              {formatMoney(c.amountMinor)}
-            </div>
-          </div>
+          <Card key={c.category}>
+            <CardHeader>
+              {/*
+                Округление живёт здесь: домен отдаёт точную долю. Проценты
+                округляются независимо друг от друга, поэтому сложенные
+                глазами могут дать не ровно 100 — восемь равных категорий
+                покажут по 13%. Компенсировать это не нужно: карточки
+                читают по одной, а метод наибольших остатков в образцовом
+                коде стоит дороже, чем польза от ровной суммы.
+              */}
+              <CardDescription>
+                {c.category} · {Math.round(c.share * 100)}%
+              </CardDescription>
+              <CardTitle className="text-lg">
+                {formatMoney(c.amountMinor)}
+              </CardTitle>
+            </CardHeader>
+          </Card>
         ))}
       </div>
 
@@ -1943,6 +2885,15 @@ export default async function ExpensesPage() {
           </TableRow>
         </TableHeader>
         <TableBody>
+          {rows.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={4} className="text-muted-foreground">
+                {canWrite
+                  ? "Пока ничего не добавлено — заполни форму выше."
+                  : "Пока ничего не добавлено."}
+              </TableCell>
+            </TableRow>
+          ) : null}
           {rows.map((r) => (
             <TableRow key={r.id}>
               <TableCell>{formatDate(r.date)}</TableCell>
@@ -1977,35 +2928,12 @@ git commit -m "feat: образцовый раздел «Расходы»"
 ### Задача 15: Плашка окружения и сведения о сборке
 
 **Files:**
-- Create: `scripts/build-info.mjs`, `lib/build-info.ts`, `components/env-badge.tsx`
+- Create: `lib/build-info.ts`, `lib/build-info.test.ts`, `components/env-badge.tsx`
 
-- [ ] **Шаг 1: `scripts/build-info.mjs`**
+`scripts/build-info.mjs` уже существует — он создан в задаче 9, потому что
+`prebuild` ссылается на него с самого начала и без него не собирается ничего.
 
-```js
-import { execSync } from "node:child_process"
-import { mkdirSync, writeFileSync } from "node:fs"
-
-// Запускается в prebuild. Пишет то, что известно только в момент сборки:
-// какой коммит собран и когда. В рантайме к git не обращаемся — на сервере
-// сборка и запуск разнесены, и git там может быть недоступен процессу.
-
-function shortSha() {
-  try {
-    return execSync("git rev-parse --short HEAD", { encoding: "utf8" }).trim()
-  } catch {
-    return "unknown"
-  }
-}
-
-mkdirSync("var", { recursive: true })
-writeFileSync(
-  "var/build-info.json",
-  JSON.stringify({ commit: shortSha(), builtAt: new Date().toISOString() }, null, 2)
-)
-console.log("build-info: записан var/build-info.json")
-```
-
-- [ ] **Шаг 2: `lib/build-info.ts`**
+- [ ] **Шаг 1: `lib/build-info.ts`**
 
 ```ts
 import { readFileSync } from "node:fs"
@@ -2015,13 +2943,20 @@ export interface BuildInfo {
   builtAt: string | null
 }
 
+/** Куда `scripts/build-info.mjs` кладёт сведения перед сборкой. */
+export const BUILD_INFO_PATH = "var/build-info.json"
+
 /**
  * Сведения о сборке. Файла нет при `next dev` — это нормально, локально
  * показывать нечего.
+ *
+ * Путь параметром, чтобы тесты не трогали настоящий файл: тест, который
+ * подменяет и восстанавливает глобальное состояние, однажды столкнётся с
+ * параллельным прогоном или упадёт, не прибрав за собой.
  */
-export function readBuildInfo(): BuildInfo {
+export function readBuildInfo(path: string = BUILD_INFO_PATH): BuildInfo {
   try {
-    const raw = readFileSync("var/build-info.json", "utf8")
+    const raw = readFileSync(path, "utf8")
     const parsed = JSON.parse(raw) as Partial<BuildInfo>
     return {
       commit: parsed.commit ?? "unknown",
@@ -2031,6 +2966,66 @@ export function readBuildInfo(): BuildInfo {
     return { commit: "dev", builtAt: null }
   }
 }
+```
+
+- [ ] **Шаг 2: `lib/build-info.test.ts`**
+
+Четыре исхода — по одному на каждый способ, которым файла может не
+оказаться в пригодном виде. Файл берётся временный: настоящий пишет
+`prebuild`, и подменять его в тестах значит зависеть от порядка команд.
+
+```ts
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { readBuildInfo } from "./build-info"
+
+let dir: string
+const at = (name: string) => join(dir, name)
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "build-info-"))
+  writeFileSync(at("full.json"), JSON.stringify({ commit: "abc1234", builtAt: "2026-08-27T09:30:44.594Z" }))
+  writeFileSync(at("empty.json"), "{}")
+  writeFileSync(at("garbage.json"), "это не json {{{")
+})
+
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+describe("readBuildInfo", () => {
+  it("читает коммит и время сборки", () => {
+    expect(readBuildInfo(at("full.json"))).toEqual({
+      commit: "abc1234",
+      builtAt: "2026-08-27T09:30:44.594Z",
+    })
+  })
+
+  // Локально файла нет никогда: его пишет prebuild, а next dev не собирает.
+  // Падение здесь уронило бы главную страницу на машине разработчика.
+  it("без файла отдаёт заглушку, а не падает", () => {
+    expect(readBuildInfo(at("нет-такого.json"))).toEqual({
+      commit: "dev",
+      builtAt: null,
+    })
+  })
+
+  it("на битом файле отдаёт ту же заглушку", () => {
+    expect(readBuildInfo(at("garbage.json"))).toEqual({
+      commit: "dev",
+      builtAt: null,
+    })
+  })
+
+  // Файл есть и разобрался, но полей нет — это не «локально», а «сборка
+  // была, а сведения потерялись». Отсюда unknown, а не dev.
+  it("на пустом объекте отличает потерянные сведения от их отсутствия", () => {
+    expect(readBuildInfo(at("empty.json"))).toEqual({
+      commit: "unknown",
+      builtAt: null,
+    })
+  })
+})
 ```
 
 - [ ] **Шаг 3: `components/env-badge.tsx`**
@@ -2085,7 +3080,7 @@ Expected: файл создан, в нём короткий SHA и время.
 - [ ] **Шаг 5: Коммит**
 
 ```bash
-git add scripts/build-info.mjs lib/build-info.ts components/env-badge.tsx
+git add lib/build-info.ts lib/build-info.test.ts components/env-badge.tsx
 git commit -m "feat: плашка окружения и сведения о сборке"
 ```
 
@@ -2101,7 +3096,7 @@ git commit -m "feat: плашка окружения и сведения о сб
 - [ ] **Шаг 1: `components/markdown-view.tsx`**
 
 ```tsx
-// Минимальный показ markdown без библиотеки: заголовки, списки, código,
+// Минимальный показ markdown без библиотеки: заголовки, списки, код и
 // таблицы отдаются моноширинным блоком с сохранением переносов.
 // Полноценный рендерер — новая зависимость ради страницы, которую читают
 // раз в месяц; текст важнее вёрстки.
@@ -2217,6 +3212,7 @@ git commit -m "feat: главная страница с плашкой окру�
 
 ```ts
 import { PrismaClient } from "@prisma/client"
+import { env } from "../lib/env"
 import { hashPassword } from "../lib/auth/password"
 import { CATEGORIES } from "../lib/domain/expenses"
 
@@ -2225,17 +3221,21 @@ import { CATEGORIES } from "../lib/domain/expenses"
 const prisma = new PrismaClient()
 
 async function main() {
-  const local = (process.env.APP_ENV ?? "local") === "local"
+  // Окружение — только через lib/env.ts, как и везде в проекте. Сид
+  // запускается отдельным процессом под tsx, и .env подхватывает тот же
+  // модуль: второй способ чтения окружения здесь означал бы, что правило
+  // «единственная точка» держится на честном слове.
+  const local = env.APP_ENV === "local"
 
-  const login = (process.env.APP_BOOTSTRAP_LOGIN ?? "owner").toLowerCase()
-  const password = process.env.APP_BOOTSTRAP_PASSWORD
+  const login = (env.APP_BOOTSTRAP_LOGIN ?? "owner").toLowerCase()
+  const password = env.APP_BOOTSTRAP_PASSWORD
   if (password) {
     await prisma.user.upsert({
       where: { login },
       update: {},
       create: {
         login,
-        name: process.env.APP_BOOTSTRAP_NAME ?? "Владелец",
+        name: env.APP_BOOTSTRAP_NAME ?? "Владелец",
         role: "admin",
         passwordHash: hashPassword(password),
       },
@@ -2301,6 +3301,13 @@ E2E не зависит от сида: данные создаются внут�
 **Files:**
 - Create: `tests/e2e/helpers.ts`, `tests/e2e/auth.spec.ts`, `tests/e2e/expenses.spec.ts`, `scripts/prepare-e2e-db.mjs`
 - Уже создан в задаче 1: `tests/e2e/db-url.ts`
+
+Осторожно с лимитом по адресу: весь прогон идёт с одного адреса, а
+`BY_ADDRESS` допускает 30 неудач за 15 минут. Сценарии с неверным паролем
+складываются, и при их росте прогон однажды упрётся в блокировку, уронив
+тесты, которые к входу отношения не имеют. Если это случится — не поднимай
+порог в `rate-limit.ts`, а разнеси сценарии или сбрасывай счётчик между
+ними: порог там подобран для людей, а не для тестов.
 - Modify: `package.json` (добавить `pretest:e2e`)
 
 - [ ] **Шаг 1: `scripts/prepare-e2e-db.mjs`**
@@ -2319,9 +3326,31 @@ cp /Users/minas/projects/it.infrastructure/scripts/prepare-e2e-db.mjs scripts/
 "pretest:e2e": "node scripts/prepare-e2e-db.mjs"
 ```
 
+**Локатор сообщения об ошибке.** Next всегда рендерит собственный
+`route announcer` с `role="alert"` — это его способ сообщать о смене
+страницы скринридерам. Поэтому `page.getByRole("alert")` матчит два
+элемента и падает на строгом режиме.
+
+Сужать надо **областью, а не тегом**: announcer лежит вне формы, поэтому
+`page.locator("form").getByRole("alert")` однозначен. Привязка к тегу
+(`p[role="alert"]`) хрупкая: в `role-cell.tsx` ошибка внутри `<span>`, и при
+смене тега тест либо упадёт, либо снова зацепит announcer.
+
+**Синхронизация цикла неудачных попыток.** React 19 сбрасывает поля формы в
+момент старта action. Если писать в поля быстрее, чем завершается
+предыдущий запрос, сброс успевает стереть только что введённый пароль — в
+действие уходит пустая строка, и тест видит «Укажи пароль» вместо ожидаемого
+текста. Человек так печатать не может, это гонка автоматизатора. Перед
+каждой итерацией дождись, пока кнопка снова станет доступной:
+
+```ts
+    await expect(page.getByRole("button", { name: "Войти" })).toBeEnabled()
+```
+
 - [ ] **Шаг 3: `tests/e2e/helpers.ts`**
 
 ```ts
+import { expect, type Page } from "@playwright/test"
 import { PrismaClient } from "@prisma/client"
 import { hashPassword } from "../../lib/auth/password"
 import { e2eDatabaseUrl } from "./db-url"
@@ -2349,6 +3378,15 @@ export async function makeUser(
   return { login, password }
 }
 
+/** Вход через форму. Нужен почти каждому сценарию — держим в одном месте. */
+export async function signIn(page: Page, login: string, password: string) {
+  await page.goto("/login")
+  await page.getByLabel("Логин").fill(login)
+  await page.getByLabel("Пароль").fill(password)
+  await page.getByRole("button", { name: "Войти" }).click()
+  await expect(page).toHaveURL("/")
+}
+
 export { prisma }
 ```
 
@@ -2356,7 +3394,7 @@ export { prisma }
 
 ```ts
 import { expect, test } from "@playwright/test"
-import { makeUser } from "./helpers"
+import { makeUser, prisma, signIn } from "./helpers"
 
 test("неавторизованного перебрасывает на вход", async ({ page }) => {
   await page.goto("/expenses")
@@ -2384,6 +3422,86 @@ test("неверный пароль не пускает и не выдаёт, е
   await expect(page.getByRole("alert")).toHaveText("Неверный логин или пароль")
 })
 
+// Отзыв сессии проверяется getSessionUser при каждом запросе. Без этого
+// теста отметка sessionsValidFrom могла бы перестать работать незаметно:
+// отключение выглядело бы сделанным, а человек продолжал бы работать.
+test("отключение учётной записи выгоняет из уже открытой сессии", async ({
+  page,
+}) => {
+  const victim = await makeUser("editor")
+  await signIn(page, victim.login, victim.password)
+  await expect(page).toHaveURL("/")
+
+  await prisma.user.update({
+    where: { login: victim.login },
+    data: { status: "disabled", sessionsValidFrom: new Date() },
+  })
+
+  await page.goto("/expenses")
+  await expect(page).toHaveURL(/\/login/)
+})
+
+// Ограничение попыток обязано быть заметным снаружи, иначе однажды его
+// отключат правкой конфигурации и никто не узнает.
+test("после серии неудач вход временно закрывается", async ({ page }) => {
+  const victim = await makeUser("viewer")
+  await page.goto("/login")
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await page.getByLabel("Логин").fill(victim.login)
+    await page.getByLabel("Пароль").fill(`не тот пароль ${attempt}`)
+    await page.getByRole("button", { name: "Войти" }).click()
+    await expect(page.getByRole("alert")).toBeVisible()
+  }
+  await expect(page.getByRole("alert")).toHaveText(/Слишком много попыток/)
+
+  // Даже верный пароль теперь не пускает — блокировка про логин, а не про
+  // конкретную попытку.
+  await page.getByLabel("Пароль").fill(victim.password)
+  await page.getByRole("button", { name: "Войти" }).click()
+  await expect(page.getByRole("alert")).toHaveText(/Слишком много попыток/)
+})
+
+// Забыть requireUser на новой странице легко, а заметить нечем: экран
+// просто откроется тому, кому не должен. Этот тест обходит все маршруты
+// навигации и ловит пропущенную проверку на любом из них.
+const GUARDED = [
+  { path: "/", min: "viewer" },
+  { path: "/expenses", min: "viewer" },
+  { path: "/users", min: "admin" },
+  { path: "/audit", min: "admin" },
+] as const
+
+test("без сессии ни один защищённый маршрут не открывается", async ({
+  page,
+}) => {
+  for (const route of GUARDED) {
+    await page.goto(route.path)
+    await expect(page, `маршрут ${route.path} без сессии`).toHaveURL(/\/login/)
+  }
+})
+
+test("viewer не открывает то, что требует admin", async ({ page }) => {
+  const user = await makeUser("viewer")
+  await signIn(page, user.login, user.password)
+  for (const route of GUARDED.filter((r) => r.min === "admin")) {
+    await page.goto(route.path)
+    await expect(page, `маршрут ${route.path} для viewer`).toHaveURL("/")
+  }
+})
+
+// При лимите в пять попыток потеря логина после опечатки в пароле
+// заставляет перенабирать его каждый раз — и упираться в блокировку
+// быстрее, чем нужно.
+test("после неудачной попытки логин остаётся в поле", async ({ page }) => {
+  const user = await makeUser("viewer")
+  await page.goto("/login")
+  await page.getByLabel("Логин").fill(user.login)
+  await page.getByLabel("Пароль").fill("не тот пароль")
+  await page.getByRole("button", { name: "Войти" }).click()
+  await expect(page.getByRole("alert")).toBeVisible()
+  await expect(page.getByLabel("Логин")).toHaveValue(user.login)
+})
+
 test("не-admin не открывает журнал и пользователей", async ({ page }) => {
   const user = await makeUser("editor")
   await page.goto("/login")
@@ -2402,16 +3520,8 @@ test("не-admin не открывает журнал и пользовател�
 - [ ] **Шаг 5: `tests/e2e/expenses.spec.ts`**
 
 ```ts
-import { expect, test, type Page } from "@playwright/test"
-import { makeUser, prisma } from "./helpers"
-
-async function signIn(page: Page, login: string, password: string) {
-  await page.goto("/login")
-  await page.getByLabel("Логин").fill(login)
-  await page.getByLabel("Пароль").fill(password)
-  await page.getByRole("button", { name: "Войти" }).click()
-  await expect(page).toHaveURL("/")
-}
+import { expect, test } from "@playwright/test"
+import { makeUser, prisma, signIn } from "./helpers"
 
 test("editor заводит расход, и он попадает в журнал аудита", async ({ page }) => {
   const user = await makeUser("editor")
@@ -2463,7 +3573,7 @@ createdb apptemplate_e2e
 - [ ] **Шаг 7: Прогнать e2e**
 
 Run: `npx playwright install chromium && npm run test:e2e`
-Expected: PASS, 7 тестов
+Expected: PASS, 12 тестов
 
 - [ ] **Шаг 8: Полная проверка фазы**
 
@@ -2596,8 +3706,23 @@ git commit -m "test: e2e-смоук входа, прав и образцовой
 - `lib/auth/` — пароли, токен, сессия, кука, ограничение попыток, аудит.
 - `lib/db.ts` — единственная точка доступа к Prisma в коде приложения.
   Standalone-скрипты вроде `prisma/seed.ts` — допустимое исключение.
-- `lib/env.ts` — единственное место, где читается окружение.
-  `process.env` в других модулях не используется.
+- `lib/env.ts` — единственное место, где читается окружение **в коде
+  приложения**. `process.env` в модулях `app/`, `lib/` и `components/` не
+  используется.
+
+  Обвязка, работающая вне приложения, живёт по другому правилу и читает
+  окружение сама: `playwright.config.ts`, `tests/e2e/db-url.ts`,
+  `scripts/*.mjs`. Причина не в удобстве: `lib/env.ts` проверяет весь набор
+  переменных разом, и подготовка тестовой базы, которой нужен только адрес,
+  падала бы из-за незаданного `APP_AUTH_SECRET`. Обвязка запускается до
+  того, как приложение вообще существует.
+
+  Отдельное исключение внутри приложения одно — `NODE_ENV` в `lib/db.ts`:
+  его задаёт инструмент сборки, а не `.env`, и в схеме конфигурации ему
+  нечего делать.
+
+  Standalone-скрипты приложения (`prisma/seed.ts`) под это исключение **не**
+  попадают: они часть приложения и читают окружение через `lib/env.ts`.
 - `lib/integrations/<имя>` — клиенты внешних систем; режимы mock/fixture
   выбираются через env. Сети в dev, e2e и CI нет.
 - `prisma/` — схема, миграции, сид.
@@ -2614,8 +3739,24 @@ git commit -m "test: e2e-смоук входа, прав и образцовой
   возвращаются как `{ error: string }`, форма показывает их через
   `useActionState`.
 - Неожиданные сбои ловит глобальный `app/error.tsx` (в этой версии Next
-  используется `unstable_retry`, не `reset`).
+  используется `unstable_retry`, не `reset`). Сбой самого корневого лейаута
+  ловит `app/global-error.tsx` — `app/error.tsx` туда не достаёт.
+- В любом `try/catch` вокруг кода Next первой строкой обработчика идёт
+  `unstable_rethrow(e)` из `next/navigation`. Next сообщает управляющими
+  исключениями — «маршрут обязан быть динамическим», `redirect`, `notFound`.
+  Широкий `catch` их съедает: страница молча становится статической и
+  начинает отдавать одну и ту же сессию всем, либо переход просто не
+  происходит. Наружу должны выходить только настоящие сбои.
 - После успешной мутации — `revalidatePath(...)`.
+- Вместе с ошибкой форма получает обратно введённое (`values` в `FormState`),
+  кроме паролей. Если поле физически не может показать неверное значение
+  (так устроен `type="date"`), введённое эхом идёт в текст ошибки: иначе
+  человек видит пустое поле и сообщение, которому нечего пояснять. React сбрасывает неконтролируемые поля после server action,
+  и без этого одна опечатка заставляет набирать форму заново. Полю нужен
+  `key`, привязанный к значению: `defaultValue` применяется только при
+  монтировании. Это касается и `Select`, и не только форм: строка таблицы
+  после `revalidatePath` не размонтируется, и контрол в ней получает новое
+  значение по умолчанию, не обновляя показанное.
 - Каждая мутация данных пишется в журнал аудита через
   `writeAudit` из `lib/auth/audit.ts`.
 
@@ -2633,12 +3774,23 @@ git commit -m "test: e2e-смоук входа, прав и образцовой
 - Деньги — всегда целые копейки (`amountMinor: Int`). Форматирование только
   `formatMoney`, разбор пользовательского ввода только `parseMoneyToMinor`
   (оба из `lib/domain/money.ts`). Никаких float для денег.
+- Колонка `Int` — это `int4` в PostgreSQL: предел `MAX_AMOUNT_MINOR`,
+  примерно 21,47 млн ₽. Server action, принимающий сумму, обязан проверить
+  её по этой константе и вернуть ошибку формы. Без проверки сумма проходит
+  разбор и падает в базе ошибкой драйвера, которую специалисту читать нечем.
+  Нужны суммы больше — это `BigInt` в схеме и отдельное решение владельца;
+  `BigInt` нельзя передавать в клиентские компоненты, форматируй на сервере.
 
 ## Доступ и безопасность
 
 - Роли по рангу: `viewer` < `editor` < `admin`.
 - Каждая страница и каждый server action проверяют роль через
   `requireUser` / `requireRole` из `lib/auth/session.ts`. Ad-hoc проверок нет.
+- `requireRole` при нехватке прав делает `redirect`, а не возвращает ошибку
+  формы, — и в server action тоже. Это осознанно: действие, до которого
+  дошли без прав, означает, что интерфейс обошли, и правильный ответ —
+  вернуть человека туда, куда ему можно, а не объяснять отказ. Отказ при
+  этом попадает в серверный лог и виден через `/logs`.
 - Секреты, пароли и токены никогда не попадают в логи, тексты ошибок,
   e2e-фикстуры и сиды. Сиды — только синтетика.
 - Демо-данные создаются только при `APP_ENV=local`. На боевом контуре
@@ -2687,6 +3839,9 @@ git commit -m "test: e2e-смоук входа, прав и образцовой
 - Сложные страницы: сначала план — структура страницы и список компонентов
   реестра, потом код.
 - Собирай страницы из блоков-секций, а не одним полотном.
+- У каждого списка есть пустое состояние. Таблица из одних заголовков
+  читается как поломка, и на свежем контуре это первое, что видит человек.
+  Одна строка, отличающая «пусто» от «сломано», обязательна.
 - Наращивай вертикальными срезами: один роут → его layout → один работающий
   экран → следующий срез.
 - После каждого изменения: `npm run typecheck` и `npm run lint`, затем
@@ -2907,17 +4062,28 @@ git commit -m "docs: указатели на AGENTS.md для Claude Code и Cur
 
 | Возможность | Состояние | Примечание |
 |---|---|---|
-| Вход по логину и паролю | `included` | scrypt, ограничение попыток по логину |
-| Роли viewer / editor / admin | `included` | `requireUser` / `requireRole` |
+| Вход по логину и паролю | `included` | scrypt из `node:crypto`, ограничение попыток по логину и по адресу, выровненное время отказа |
+| Роли viewer / editor / admin | `included` | `requireUser` / `requireRole`, отказ пишется в серверный лог |
+| Отключение учётной записи | `included` | закрывает вход и отзывает уже выданные сессии; удаления пользователей нет намеренно |
 | Журнал аудита | `included` | пишется при каждой мутации, экран для admin |
 | Образцовый раздел «Расходы» | `included` | **удалить**, когда появится первая настоящая фича |
-| Ежедневная резервная копия базы | `included` | cron на сервере, 14 дней плюс 1-е число месяца |
+| Ежедневная резервная копия базы | `available` | cron заводит провижинер; сам скрипт появляется в задаче 24, до неё в шаблоне кода копирования нет |
 | Отслеживание ошибок внешним сервисом | `absent` | решено не брать: `app/error.tsx` и `/logs` |
 | Загрузка файлов и медиа | `absent` | |
 | Платежи | `absent` | |
 | Внешние интеграции | `absent` | появятся в `lib/integrations/` с режимом mock/fixture |
 | Задачи по расписанию | `absent` | |
 | Почтовые уведомления | `absent` | |
+
+## Известный технический долг
+
+Не мешает работать, но однажды придётся закрыть. Здесь, а не в головах.
+
+| Что | Когда всплывёт |
+|---|---|
+| Конфигурация Prisma живёт в `package.json#prisma` | Prisma 7 потребует отдельный `prisma.config.ts`. Сейчас версия зафиксирована на шестой линейке, и заводить второй файл конфигурации преждевременно |
+| Счётчики попыток входа живут в памяти процесса | Перезапуск их обнуляет. Пока контур один и процесс один — это и есть счётчик контура; при нескольких процессах понадобится общее хранилище |
+| `AuditLog.actor` — логин строкой, без связи с `User` | Появится переименование логинов — журнал разойдётся с реальностью |
 
 ## Проверки окружения
 
@@ -3105,6 +4271,57 @@ cp -R /Users/minas/projects/finflow/.claude/skills .claude/skills
 В шаблон переносятся: `brainstorming`, `writing-plans`, `executing-plans`,
 `test-driven-development`, `systematic-debugging`, `shadcn`.
 
+- [ ] **Шаг 2: Убрать из скиллов чужой процесс доставки**
+
+Скиллы внешние, но два из них содержат **инструкции агенту**, а не просто
+упоминания донора, и эти инструкции противоречат шаблону. Оставить их —
+значит получить агента, который отменяет решения владельца, не заметив.
+
+`.claude/skills/writing-plans/SKILL.md`, строка 16:
+
+```markdown
+**Context:** Work happens in `feature/*` branches; delivery goes through the /ship command (see AGENTS.md).
+```
+
+`.claude/skills/executing-plans/SKILL.md`, строка 14:
+
+```markdown
+**Note:** This is the standard plan-execution skill for this project. Follow the plan task-by-task with the checkpoints below.
+```
+
+строка 36:
+
+```markdown
+- Follow the delivery process from AGENTS.md — use the /ship command to deliver to the contour
+```
+
+строка 37:
+
+```markdown
+- Do NOT merge feature branches into `main` outside /ship: the contour is live, and /ship is what runs the checks
+```
+
+строка 70:
+
+```markdown
+**Completion:** project checks + /ship (see AGENTS.md); the contour is production, there is no second environment
+```
+
+Что здесь исправляется по существу:
+
+- **`/request-prod` в шаблоне нет.** Это была команда на релиз через одобрение
+  разработчика — ровно тот ограничитель, который снят по решению владельца.
+  Скилл предписывал агенту ей пользоваться.
+- **«dev environment» не существует.** Контур один и он боевой; фраза
+  возвращала бы двухконтурную модель, которой здесь нет.
+- **`CLAUDE.md` здесь указатель**, а правила — в `AGENTS.md`. Отсылка не туда
+  привела бы агента к файлу из десяти строк.
+- **Упоминания `finflow`** — чужой проект.
+
+Остальное содержимое скиллов не трогать: оно универсально.
+
+- [ ] **Шаг 3: `.claude/settings.json`**
+
 - [ ] **Шаг 2: `.claude/settings.json`**
 
 `webkoth/apptemplate` в правилах `gh` — плейсхолдер, который заменяется на
@@ -3156,7 +4373,7 @@ cp -R /Users/minas/projects/finflow/.claude/skills .claude/skills
 Правил `ssh` в списке нет намеренно: адрес сервера появляется только при
 установке, и разрешение выдаётся тогда же.
 
-- [ ] **Шаг 3: `.mcp.json`**
+- [ ] **Шаг 4: `.mcp.json`**
 
 ```json
 {
@@ -3169,7 +4386,7 @@ cp -R /Users/minas/projects/finflow/.claude/skills .claude/skills
 }
 ```
 
-- [ ] **Шаг 4: Коммит**
+- [ ] **Шаг 5: Коммит**
 
 ```bash
 git add .claude .mcp.json
@@ -3242,6 +4459,26 @@ for p in $(seq "$PORT_FROM" "$PORT_TO"); do
 done
 [[ -n "$PORT" ]] || die "свободных портов в диапазоне ${PORT_FROM}–${PORT_TO} нет"
 
+# --- Откат при сбое посередине ---
+#
+# Взводится ЗДЕСЬ, а не раньше: всё, что выше, — проверки, и ни одна из них
+# ничего не создала. Если поставить откат до них, отказ «каталог уже есть»
+# сам вызовет снятие — и попытка провизионировать занятый слаг снесёт
+# работающее приложение вместе с базой. Проверка занятости обязана
+# отказывать, а не удалять.
+#
+# Ниже начинается создание, и вот его половина хуже отсутствия: упавший
+# certbot (лимит сертификатов, недоступный домен) без отката оставил бы
+# базу, каталог с секретами и ключи, а повторный запуск отказал бы, потому
+# что каталог уже есть.
+PROVISIONED=0
+cleanup() {
+  [[ "$PROVISIONED" -eq 1 ]] && return 0
+  echo "Откатываю незавершённый провижининг ${SLUG}…" >&2
+  /usr/local/bin/app-deprovision "$SLUG" --force >&2 || true
+}
+trap cleanup EXIT
+
 DOMAIN="${SLUG}.${BASE_DOMAIN}"
 DB_PASS=$(openssl rand -hex 24)
 AUTH_SECRET=$(openssl rand -hex 32)
@@ -3273,6 +4510,7 @@ chmod 600 "/var/www/$SLUG/.env"
 # Порт нужен деплою: он поднимает процесс, если тот ещё не существует.
 echo "PORT=${PORT}" > "/var/www/$SLUG/.deploy-env"
 chown deploy:deploy "/var/www/$SLUG/.deploy-env"
+chmod 644 "/var/www/$SLUG/.deploy-env"
 
 # --- Ключ 1: сервер → GitHub (тянуть приватный репозиторий) ---
 sudo -u deploy ssh-keygen -q -t ed25519 -N "" \
@@ -3289,13 +4527,19 @@ chmod 600 /home/deploy/.ssh/config
 
 # --- Ключ 2: Actions → сервер ---
 # Приватную часть не печатаем: её забирает app-deploy-key по конвейеру.
+# Комментарий ключа — якорь, по которому его найдёт app-deprovision.
 sudo -u deploy ssh-keygen -q -t ed25519 -N "" \
-  -f "/home/deploy/.ssh/${SLUG}_actions" -C "${SLUG}-actions@github"
+  -f "/home/deploy/.ssh/${SLUG}_actions" -C "${SLUG}-actions@server"
 cat "/home/deploy/.ssh/${SLUG}_actions.pub" >> /home/deploy/.ssh/authorized_keys
 chown deploy:deploy /home/deploy/.ssh/authorized_keys
 chmod 600 /home/deploy/.ssh/authorized_keys
 
 # --- nginx ---
+# Heredoc без кавычек — иначе не подставятся $SLUG и $PORT. Значит любая
+# переменная nginx внутри обязана быть экранирована обратным слэшем, включая
+# упомянутые в комментариях: под set -u неэкранированная переменная роняет
+# скрипт с «unbound variable», и bash -n этого не поймает — ошибка возникает
+# при выполнении, а не при разборе.
 cat > "/etc/nginx/sites-available/$SLUG" <<CONF
 server {
     listen 80;
@@ -3303,6 +4547,11 @@ server {
     location / {
         proxy_pass http://127.0.0.1:${PORT};
         proxy_set_header Host \$host;
+        # Адрес сокета, а не цепочка: \$proxy_add_x_forwarded_for дописывает
+        # реальный адрес к тому, что прислал клиент, и первый сегмент там
+        # подконтролен клиенту. Ограничение попыток по адресу читает
+        # X-Real-IP именно поэтому.
+        proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
     }
@@ -3316,9 +4565,21 @@ nginx -t && systemctl reload nginx
 
 # --- Ежедневная копия базы ---
 install -d -o deploy -g deploy "/home/deploy/backups/$SLUG"
+# Пароль роли — в .pgpass пользователя deploy, а не в строке cron:
+# /etc/cron.d читается всеми, и пароль базы оказался бы у любого на сервере.
+touch /home/deploy/.pgpass
+chmod 600 /home/deploy/.pgpass
+chown deploy:deploy /home/deploy/.pgpass
+echo "localhost:5432:${SLUG}_prod:${SLUG}_app:${DB_PASS}" >> /home/deploy/.pgpass
+
 cat > "/etc/cron.d/${SLUG}-backup" <<CRON
 # Ночная копия ${SLUG}_prod. Хранение: 14 дней плюс по одной на 1-е число.
-17 3 * * * deploy pg_dump ${SLUG}_prod | gzip > /home/deploy/backups/${SLUG}/${SLUG}-\$(date +\%F-\%H\%M).sql.gz 2>/dev/null
+#
+# Роль указана явно. Без -U pg_dump пошёл бы в базу под ролью deploy —
+# такой в PostgreSQL нет, и копия не снималась бы каждую ночь молча.
+# Ошибки идут в лог, а не в /dev/null: незаметно сломанный бэкап хуже
+# отсутствующего, потому что на него рассчитывают.
+17 3 * * * deploy pg_dump -U ${SLUG}_app -h localhost ${SLUG}_prod 2>>/home/deploy/backups/${SLUG}/backup.log | gzip > /home/deploy/backups/${SLUG}/${SLUG}-\$(date +\%F-\%H\%M).sql.gz
 37 3 * * * deploy find /home/deploy/backups/${SLUG} -name '*.sql.gz' -mtime +14 ! -name '*-01-*' -delete
 CRON
 chmod 644 "/etc/cron.d/${SLUG}-backup"
@@ -3349,6 +4610,8 @@ SUDO
 chmod 440 "/etc/sudoers.d/${SLUG}-ops"
 visudo -c -f "/etc/sudoers.d/${SLUG}-ops"
 
+PROVISIONED=1
+
 # --- Итог ---
 cat <<OUT
 
@@ -3372,7 +4635,94 @@ $(cat "/home/deploy/.ssh/${SLUG}_repo.pub")
 OUT
 ```
 
-- [ ] **Шаг 2: `scripts/server/app-deploy-key.sh`**
+- [ ] **Шаг 2: `scripts/server/deprovision.sh`**
+
+Нужен трижды: для отката при сбое посередине, для снятия пробного
+приложения после проверки шаблона и для вывода приложения из работы, когда
+оно больше не нужно. Без него уборка — список из семи ручных команд, в
+котором однажды забудут строку в `sudoers`.
+
+Ставится как `/usr/local/bin/app-deprovision`.
+
+```bash
+#!/usr/bin/env bash
+# Снимает всё, что завёл app-provision для одного слага.
+#
+# База сносится вместе с данными. Поэтому по умолчанию скрипт требует
+# подтверждения словом, а не флагом: --force нужен только откату при сбое,
+# где подтверждать некому и терять нечего.
+set -uo pipefail
+
+SLUG="${1:-}"
+FORCE="${2:-}"
+
+die() { echo "ОШИБКА: $*" >&2; exit 1; }
+
+[[ "$SLUG" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "слаг: латиница, цифры, дефис"
+[[ $EUID -eq 0 ]] || die "запускать через sudo"
+
+if [[ "$FORCE" != "--force" ]]; then
+  LAST=$(ls -t "/home/deploy/backups/${SLUG}"/*.sql.gz 2>/dev/null | head -1 || true)
+  cat <<WARN
+Будет снято приложение ${SLUG}: база ${SLUG}_prod со всеми данными, роль,
+каталог, vhost, процесс pm2, cron резервного копирования и права ops.
+
+Последняя резервная копия: ${LAST:-нет ни одной}
+
+Копии в /home/deploy/backups/${SLUG}/ не удаляются — забрать их можно и после.
+WARN
+  read -r -p "Введи слаг ещё раз, чтобы подтвердить: " CONFIRM
+  [[ "$CONFIRM" == "$SLUG" ]] || die "не подтверждено"
+fi
+
+# Без set -e: снимаем всё, что найдётся, и не останавливаемся на том,
+# чего уже нет. Именно это нужно и откату, и повторному запуску.
+export PM2_HOME=/home/deploy/.pm2
+sudo -u deploy pm2 delete "$SLUG" 2>/dev/null
+sudo -u deploy pm2 save 2>/dev/null
+
+rm -f "/etc/cron.d/${SLUG}-backup"
+rm -f "/usr/local/bin/${SLUG}-status" "/usr/local/bin/${SLUG}-logs"
+rm -f "/etc/sudoers.d/${SLUG}-ops"
+
+rm -f "/etc/nginx/sites-enabled/${SLUG}" "/etc/nginx/sites-available/${SLUG}"
+nginx -t && systemctl reload nginx
+
+sudo -u postgres psql -v ON_ERROR_STOP=0 <<SQL
+DROP DATABASE IF EXISTS ${SLUG}_prod;
+DROP ROLE IF EXISTS ${SLUG}_app;
+SQL
+
+rm -rf "/var/www/${SLUG}"
+rm -f "/home/deploy/.ssh/${SLUG}_repo" "/home/deploy/.ssh/${SLUG}_repo.pub"
+rm -f "/home/deploy/.ssh/${SLUG}_actions" "/home/deploy/.ssh/${SLUG}_actions.pub"
+
+# Из общих файлов вычищаем только свои строки. Шаблоны якорные и разные
+# для каждого файла — поиск подстроки здесь недопустим: слаг одного
+# приложения бывает префиксом другого, и «app» вычистил бы строки «app-two».
+# Цена ошибки — отозванный ключ деплоя и переставшие сниматься копии у
+# соседа, обнаруженные в тот единственный день, когда они понадобятся.
+
+# Ключ Actions: комментарий стоит в конце строки.
+if [[ -f /home/deploy/.ssh/authorized_keys ]]; then
+  sed -i "/ ${SLUG}-actions@server$/d" /home/deploy/.ssh/authorized_keys
+fi
+
+# Блок Host целиком, от заголовка до своей строки IdentityFile.
+if [[ -f /home/deploy/.ssh/config ]]; then
+  sed -i "/^Host github\.com-${SLUG}\$/,/^[[:space:]]*IdentityFile .*${SLUG}_repo\$/d" \
+    /home/deploy/.ssh/config
+fi
+
+# Строка .pgpass: поля разделены двоеточиями, якоримся на начало и на роль.
+if [[ -f /home/deploy/.pgpass ]]; then
+  sed -i "/^localhost:5432:${SLUG}_prod:${SLUG}_app:/d" /home/deploy/.pgpass
+fi
+
+echo "Снято: ${SLUG}. Резервные копии остались в /home/deploy/backups/${SLUG}/"
+```
+
+- [ ] **Шаг 3: `scripts/server/app-deploy-key.sh`**
 
 ```bash
 #!/usr/bin/env bash
@@ -3386,7 +4736,7 @@ KEY="/home/deploy/.ssh/${SLUG}_actions"
 cat "$KEY"
 ```
 
-- [ ] **Шаг 3: `scripts/server/app-secret.sh`**
+- [ ] **Шаг 4: `scripts/server/app-secret.sh`**
 
 ```bash
 #!/usr/bin/env bash
@@ -3402,7 +4752,7 @@ ENV_FILE="/var/www/${SLUG}/.env"
 grep -E "^${NAME}=" "$ENV_FILE" | head -1 | cut -d= -f2- | tr -d '"'
 ```
 
-- [ ] **Шаг 4: `docs/superpowers/runbooks/server-setup.md`**
+- [ ] **Шаг 5: `docs/superpowers/runbooks/server-setup.md`**
 
 ```markdown
 # Runbook: подготовка общего VPS к шаблону
@@ -3425,6 +4775,7 @@ df -h /; free -h
 
 ```bash
 install -m 755 scripts/server/provision.sh      /usr/local/bin/app-provision
+install -m 755 scripts/server/deprovision.sh    /usr/local/bin/app-deprovision
 install -m 755 scripts/server/app-deploy-key.sh /usr/local/bin/app-deploy-key
 install -m 755 scripts/server/app-secret.sh     /usr/local/bin/app-secret
 ```
@@ -3452,15 +4803,30 @@ sudo -u ops sudo -n app-provision 2>&1 | head -1   # «нужен слаг пр�
 ```
 ```
 
-- [ ] **Шаг 5: Проверка синтаксиса**
+- [ ] **Шаг 6: Вернуть строку ledger'а в `included`**
 
-Run: `bash -n scripts/server/provision.sh && bash -n scripts/server/app-deploy-key.sh && bash -n scripts/server/app-secret.sh`
+В `CHECKLIST.md` строка про ежедневную резервную копию стоит `available` —
+на момент задачи 21 кода копирования в шаблоне не было ни строки. Теперь он
+есть, и строку надо привести в соответствие:
+
+```markdown
+| Ежедневная резервная копия базы | `included` | cron заводит провижинер при установке: 14 дней плюс по одной на 1-е число месяца |
+```
+
+Это не бухгалтерия ради бухгалтерии: ledger — источник правды о том, что
+приложение умеет, и правило «строки нет — значит нет» работает, только пока
+строки не врут. Один раз соврав в сторону «уже есть», он приучает себе не
+верить.
+
+- [ ] **Шаг 7: Проверка синтаксиса**
+
+Run: `bash -n scripts/server/provision.sh && bash -n scripts/server/deprovision.sh && bash -n scripts/server/app-deploy-key.sh && bash -n scripts/server/app-secret.sh`
 Expected: без вывода — синтаксис верный
 
-- [ ] **Шаг 6: Коммит**
+- [ ] **Шаг 8: Коммит**
 
 ```bash
-git add scripts/server docs/superpowers/runbooks/server-setup.md
+git add scripts/server CHECKLIST.md docs/superpowers/runbooks/server-setup.md
 git commit -m "feat: провижининг приложения на общем VPS"
 ```
 
@@ -3485,6 +4851,14 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    # Переменные заданы на весь job, а не на шаг сборки: любой модуль,
+    # который импортирует lib/env.ts, требует их уже при импорте — а такой
+    # модуль однажды окажется в цепочке импортов теста.
+    env:
+      DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+      APP_ENV: local
+      APP_AUTH_SECRET: ci-build-secret-not-used-anywhere-real
+      COOKIE_SECURE: "false"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -3497,12 +4871,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run test
       - run: npm run build
-        env:
-          # Сборке нужна валидная схема окружения, но не живая база.
-          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
-          APP_ENV: local
-          APP_AUTH_SECRET: ci-build-secret-not-used-anywhere-real
-          COOKIE_SECURE: "false"
 ```
 
 - [ ] **Шаг 2: `.github/workflows/deploy.yml`**
@@ -3858,8 +5226,50 @@ add(
   remote ?? "origin не задан"
 )
 
-const renamed = version("git grep -l apptemplate -- . ':!docs/superpowers'")
-add("переименование", renamed ? "WARN" : "OK", renamed ? "остались шаблонные идентификаторы" : "")
+// Три состояния, а не два. Проверка держится на том, что git grep выходит
+// с ненулевым кодом, когда совпадений нет, — но с тем же ненулевым кодом он
+// выходит, если git недоступен или команда упала. Без различения «не
+// проверено» выглядело бы как «проверено и чисто» — а это самая
+// ответственная строка таблицы: она подтверждает, что шаблон переименован.
+// Соврав здесь, проверка оставит приложение с чужим именем базы и процесса.
+// Исключено то, что об этих именах *говорит*, а не использует их: сам этот
+// скрипт (содержит строку поиска), CHECKLIST.md (называет плейсхолдеры в
+// пункте «После установки»), docs/commands/onboarding.md (приводит их как
+// примеры в таблице переименования) и вся docs/superpowers — план и спека
+// сборки шаблона. Без исключений проверка находила бы их вечно, строка
+// «переименование» никогда не становилась бы OK — и шаг K команды
+// установки, требующий «всё должно быть OK», оказался бы невыполнимым.
+//
+// package-lock.json исключён по другой причине: руками его не правят, имя
+// туда подтягивает сам npm install. Но проверка запускается и до install,
+// и тогда файл давал бы замечание, которого нет ни в одной таблице.
+const renamed = git
+  ? version(
+      "git grep -l apptemplate -- . ':!docs/superpowers'" +
+        " ':!scripts/onboarding-check.mjs' ':!CHECKLIST.md'" +
+        " ':!docs/commands/onboarding.md' ':!package-lock.json'"
+    )
+  : null
+// Заголовок README ищется отдельно и точным шаблоном. Общий поиск его не
+// видит: там дефисная форма, а не идентификатор. Добавить «app-template» в
+// общий шаблон нельзя — тогда вечно находились бы ссылки вида
+// «git clone …/webkoth/app-template», которые трогать как раз нельзя, и
+// проверка снова стала бы невыполнимой. Заголовок отличается от ссылок
+// началом строки, и этого достаточно.
+const heading = git ? version('git grep -l "^# app-template" -- README.md') : null
+const leftovers = renamed || heading
+
+add(
+  "переименование",
+  !git ? "WARN" : leftovers ? "WARN" : "OK",
+  !git
+    ? "не проверено: git недоступен"
+    : renamed
+      ? "остались шаблонные идентификаторы"
+      : heading
+        ? "заголовок README остался шаблонным"
+        : ""
+)
 
 const bootstrap = existsSync("AGENTS.md") && readFileSync("AGENTS.md", "utf8").includes("BOOTSTRAP_ONLY_START")
 add("Bootstrap-блоки удалены", bootstrap ? "WARN" : "OK", bootstrap ? "удали в конце установки" : "")
@@ -3870,8 +5280,19 @@ for (const r of rows) {
   console.log(`${r.state.padEnd(5)} ${r.name.padEnd(width)}  ${r.note}`)
 }
 console.log("")
+// Итог не должен противоречить таблице. «Всё готово» при трёх WARN выше —
+// это разрешение остановиться там, где останавливаться рано: после
+// настоящей установки замечаний быть не должно, все три гаснут. FAIL
+// блокирует, WARN — нет, но молчать о нём в сводке нельзя.
 const failed = rows.filter((r) => r.state === "FAIL").length
-console.log(failed ? `Не готово: ${failed}` : "Всё готово")
+const warned = rows.filter((r) => r.state === "WARN").length
+console.log(
+  failed
+    ? `Не готово: ${failed}`
+    : warned
+      ? `Готово, но есть замечания: ${warned} — посмотри строки WARN`
+      : "Всё готово"
+)
 process.exitCode = failed ? 1 : 0
 ```
 
@@ -3950,16 +5371,28 @@ git commit -m "feat: проверка готовности машины при �
 
 | Что | Где |
 |---|---|
-| имя пакета | `package.json` |
-| имя базы | `.env`, `.env.example`, `.github/workflows/deploy.yml` |
+| имя пакета | `package.json` — в `package-lock.json` имя подтянет сам `npm install` на шаге F, руками его не правят |
+| имя базы | `.env.example`, `.github/workflows/deploy.yml` |
 | имя куки сессии | `lib/auth/token.ts` |
 | имя процесса и слаг | `.github/workflows/deploy.yml`, `backup.yml` |
 | заголовки | `AGENTS.md`, `CLAUDE.md`, `README.md`, `app/layout.tsx` |
 | правило `gh` | `.claude/settings.json` |
-| имя тестовой базы | `.github/workflows/deploy.yml`, `scripts/prepare-e2e-db.mjs` |
+| имя тестовой базы | `.github/workflows/deploy.yml`, `scripts/prepare-e2e-db.mjs`, `lib/env-schema.test.ts`, `tests/e2e/db-url.ts` |
 
 Глобальный `sed` сломает половину молча: одно и то же слово в разных файлах
 значит разное, и часть вхождений менять нельзя.
+
+Смысл различается и **внутри одного файла**. В `README.md` заголовок — это
+имя приложения и подлежит замене, а `git clone …/webkoth/app-template` и
+«установка из шаблона app-template» — имя репозитория-источника, его трогать
+нельзя. Читай каждое вхождение, а не файл целиком.
+
+`.env` в таблице нет намеренно: на этом шаге его ещё не существует, он
+появляется в шаге F копированием уже переименованного `.env.example`.
+
+После правок прогони поиск ещё раз — `node scripts/onboarding-check.mjs`
+покажет строку «переименование». Она обязана стать `OK`; если нет, поиск
+назовёт оставшиеся файлы.
 
 ## E. Репозиторий
 
