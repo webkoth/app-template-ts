@@ -39,6 +39,18 @@ export default async function AuditPage() {
           </TableRow>
         </TableHeader>
         <TableBody>
+          {/*
+            Пустая таблица из одних заголовков читается как поломка. Строка
+            о том, что записей нет, отличает «пусто» от «сломано» — на
+            свежем контуре это первое, что увидит человек.
+          */}
+          {rows.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={5} className="text-muted-foreground">
+                Записей пока нет.
+              </TableCell>
+            </TableRow>
+          ) : null}
           {rows.map((r) => (
             <TableRow key={r.id}>
               <TableCell>{formatDateTime(r.ts)}</TableCell>
