@@ -27,7 +27,14 @@ const schema = z
     // и делать это в рабочей базе нельзя.
     DATABASE_URL_E2E: z.string().optional(),
     APP_BOOTSTRAP_LOGIN: z.string().optional(),
-    APP_BOOTSTRAP_PASSWORD: z.string().optional(),
+    // Первая учётная запись — сразу admin. Слабый пароль здесь означает
+    // боевой контур с администратором, которого подберут за минуту, и
+    // проверить это некому: bootstrap срабатывает молча при первом входе.
+    APP_BOOTSTRAP_PASSWORD: z
+      .string()
+      .min(8, "нужен пароль не короче 8 символов")
+      .refine((v) => !/^\d+$/.test(v), "пароль из одних цифр не годится")
+      .optional(),
     APP_BOOTSTRAP_NAME: z.string().optional(),
   })
   .refine((e) => e.APP_ENV !== "production" || e.COOKIE_SECURE, {

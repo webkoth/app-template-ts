@@ -16,7 +16,13 @@ export function LoginForm() {
     <form action={action} className="flex w-full max-w-sm flex-col gap-4">
       <div className="flex flex-col gap-2">
         <Label htmlFor="login">Логин</Label>
-        <Input id="login" name="login" autoComplete="username" autoFocus />
+        <Input
+          id="login"
+          name="login"
+          autoComplete="username"
+          autoFocus
+          defaultValue={state?.values?.login ?? ""}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="password">Пароль</Label>

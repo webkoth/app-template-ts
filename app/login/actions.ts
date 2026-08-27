@@ -3,6 +3,7 @@
 import { headers } from "next/headers"
 import { redirect } from "next/navigation"
 import { z } from "zod"
+import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import type { FormState } from "@/lib/form"
 import { verifyPassword, hashPassword } from "@/lib/auth/password"
@@ -35,19 +36,35 @@ function minutes(ms: number): number {
   return Math.max(1, Math.ceil(ms / 60_000))
 }
 
-/** Отказ с выровненным временем ответа. */
-async function refuse(started: number, message: string): Promise<FormState> {
+/** Отказ с выровненным временем ответа и сохранением введённого логина. */
+async function refuse(
+  started: number,
+  message: string,
+  login: string
+): Promise<FormState> {
   const spent = Date.now() - started
   if (spent < REJECT_DELAY_MS) {
     await new Promise((done) => setTimeout(done, REJECT_DELAY_MS - spent))
   }
-  return { error: message }
+  return { error: message, values: { login } }
 }
 
-/** Адрес клиента из заголовка, который проставляет nginx. */
+/**
+ * Адрес клиента. Берётся X-Real-IP, который nginx ставит из $remote_addr —
+ * то есть из адреса сокета, подделать его через заголовок нельзя.
+ *
+ * X-Forwarded-For для этого не годится: nginx дописывает реальный адрес в
+ * конец уже пришедшей цепочки, а не заменяет её. Значит первый сегмент —
+ * это то, что прислал сам клиент, и счётчик по адресу обходился бы сменой
+ * заголовка на каждом запросе. Если читать XFF, то только последний
+ * сегмент — он проставлен прокси.
+ */
 async function clientAddress(): Promise<string> {
-  const forwarded = (await headers()).get("x-forwarded-for")
-  return forwarded?.split(",")[0]?.trim() || "unknown"
+  const h = await headers()
+  const real = h.get("x-real-ip")?.trim()
+  if (real) return real
+  const chain = h.get("x-forwarded-for")
+  return chain?.split(",").pop()?.trim() || "unknown"
 }
 
 export async function login(
@@ -59,8 +76,16 @@ export async function login(
     login: formData.get("login"),
     password: formData.get("password"),
   })
+  // Возврат до выравнивания времени — единственный такой путь, и он
+  // безопасен: ветка срабатывает только на форме самих данных (пустое
+  // поле), до любого обращения к базе и до упоминания конкретной учётной
+  // записи. По времени отсюда узнаётся лишь то, что отправитель и так
+  // знает — прислал ли он пустое поле.
   if (!parsed.success) {
-    return { error: parsed.error.issues[0].message }
+    return {
+      error: parsed.error.issues[0].message,
+      values: { login: String(formData.get("login") ?? "") },
+    }
   }
 
   const login = parsed.data.login.toLowerCase()
@@ -73,7 +98,8 @@ export async function login(
   if (wait > 0) {
     return refuse(
       started,
-      `Слишком много попыток. Попробуй через ${minutes(wait)} мин.`
+      `Слишком много попыток. Попробуй через ${minutes(wait)} мин.`,
+      login
     )
   }
 
@@ -86,9 +112,16 @@ export async function login(
     !user.passwordHash ||
     !verifyPassword(parsed.data.password, user.passwordHash)
   ) {
-    byLogin.fail(login)
-    byAddress.fail(address)
-    return refuse(started, REFUSED)
+    // Блокировка обязана быть видна снаружи: журнал аудита пишет мутации,
+    // а это отказ. Без строки в серверном логе о переборе не узнает никто —
+    // смотреть его можно только командой /logs.
+    if (byLogin.fail(login)) {
+      console.warn(`вход заблокирован по логину: ${login}`)
+    }
+    if (byAddress.fail(address)) {
+      console.warn(`вход заблокирован по адресу: ${address}`)
+    }
+    return refuse(started, REFUSED, login)
   }
 
   byLogin.reset(login)
@@ -114,17 +147,41 @@ export async function logout(): Promise<void> {
  * Так первый вход возможен без ручного захода в базу, а на живом
  * контуре с людьми переменные уже ничего не делают.
  */
+let tableKnownNonEmpty = false
+
 async function bootstrapOwnerIfEmpty(): Promise<void> {
+  // Один процесс на контур, поэтому флага в памяти достаточно: после
+  // первого же непустого ответа лишний запрос на каждый вход не нужен.
+  if (tableKnownNonEmpty) return
+
   const { APP_BOOTSTRAP_LOGIN, APP_BOOTSTRAP_PASSWORD, APP_BOOTSTRAP_NAME } =
     env
   if (!APP_BOOTSTRAP_LOGIN || !APP_BOOTSTRAP_PASSWORD) return
-  if ((await prisma.user.count()) > 0) return
-  await prisma.user.create({
-    data: {
-      login: APP_BOOTSTRAP_LOGIN.toLowerCase(),
-      name: APP_BOOTSTRAP_NAME ?? "Владелец",
-      role: "admin",
-      passwordHash: hashPassword(APP_BOOTSTRAP_PASSWORD),
-    },
-  })
+  if ((await prisma.user.count()) > 0) {
+    tableKnownNonEmpty = true
+    return
+  }
+
+  try {
+    await prisma.user.create({
+      data: {
+        login: APP_BOOTSTRAP_LOGIN.toLowerCase(),
+        name: APP_BOOTSTRAP_NAME ?? "Владелец",
+        role: "admin",
+        passwordHash: hashPassword(APP_BOOTSTRAP_PASSWORD),
+      },
+    })
+  } catch (e) {
+    // Два одновременных входа на пустой базе видят count() == 0 оба, и
+    // второй упирается в уникальный индекс. Это не авария: запись уже
+    // создана, продолжаем вход обычным путём. Без перехвата человек,
+    // дважды нажавший «Войти» на чистом контуре, получил бы падение.
+    if (
+      !(e instanceof Prisma.PrismaClientKnownRequestError) ||
+      e.code !== "P2002"
+    ) {
+      throw e
+    }
+  }
+  tableKnownNonEmpty = true
 }

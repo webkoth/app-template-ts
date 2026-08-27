@@ -4,4 +4,14 @@
  * useActionState. Бросать — только для неожиданных сбоев, их ловит
  * app/error.tsx.
  */
-export type FormState = { error?: string; success?: string } | null
+export type FormState = {
+  error?: string
+  success?: string
+  /**
+   * Что человек ввёл. Возвращается вместе с ошибкой, чтобы форма показала
+   * это снова: React сбрасывает неконтролируемые поля после выполнения
+   * server action независимо от исхода, и без этого при каждой опечатке
+   * пришлось бы перенабирать всю форму заново.
+   */
+  values?: Record<string, string>
+} | null
