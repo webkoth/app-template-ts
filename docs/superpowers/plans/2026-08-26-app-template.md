@@ -968,7 +968,17 @@ if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma
  * useActionState. Бросать — только для неожиданных сбоев, их ловит
  * app/error.tsx.
  */
-export type FormState = { error?: string; success?: string } | null
+export type FormState = {
+  error?: string
+  success?: string
+  /**
+   * Что человек ввёл. Возвращается вместе с ошибкой, чтобы форма показала
+   * это снова: React сбрасывает неконтролируемые поля после выполнения
+   * server action независимо от исхода, и без этого при каждой опечатке
+   * пришлось бы перенабирать всю форму заново.
+   */
+  values?: Record<string, string>
+} | null
 ```
 
 - [ ] **Шаг 4: Создать локальную базу и применить миграцию**
@@ -1577,6 +1587,7 @@ git commit -m "feat: оболочка приложения — лейаут, н�
 import { headers } from "next/headers"
 import { redirect } from "next/navigation"
 import { z } from "zod"
+import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import type { FormState } from "@/lib/form"
 import { verifyPassword, hashPassword } from "@/lib/auth/password"
@@ -1609,19 +1620,35 @@ function minutes(ms: number): number {
   return Math.max(1, Math.ceil(ms / 60_000))
 }
 
-/** Отказ с выровненным временем ответа. */
-async function refuse(started: number, message: string): Promise<FormState> {
+/** Отказ с выровненным временем ответа и сохранением введённого логина. */
+async function refuse(
+  started: number,
+  message: string,
+  login: string
+): Promise<FormState> {
   const spent = Date.now() - started
   if (spent < REJECT_DELAY_MS) {
     await new Promise((done) => setTimeout(done, REJECT_DELAY_MS - spent))
   }
-  return { error: message }
+  return { error: message, values: { login } }
 }
 
-/** Адрес клиента из заголовка, который проставляет nginx. */
+/**
+ * Адрес клиента. Берётся X-Real-IP, который nginx ставит из $remote_addr —
+ * то есть из адреса сокета, подделать его через заголовок нельзя.
+ *
+ * X-Forwarded-For для этого не годится: nginx дописывает реальный адрес в
+ * конец уже пришедшей цепочки, а не заменяет её. Значит первый сегмент —
+ * это то, что прислал сам клиент, и счётчик по адресу обходился бы сменой
+ * заголовка на каждом запросе. Если читать XFF, то только последний
+ * сегмент — он проставлен прокси.
+ */
 async function clientAddress(): Promise<string> {
-  const forwarded = (await headers()).get("x-forwarded-for")
-  return forwarded?.split(",")[0]?.trim() || "unknown"
+  const h = await headers()
+  const real = h.get("x-real-ip")?.trim()
+  if (real) return real
+  const chain = h.get("x-forwarded-for")
+  return chain?.split(",").pop()?.trim() || "unknown"
 }
 
 export async function login(
@@ -1633,8 +1660,16 @@ export async function login(
     login: formData.get("login"),
     password: formData.get("password"),
   })
+  // Возврат до выравнивания времени — единственный такой путь, и он
+  // безопасен: ветка срабатывает только на форме самих данных (пустое
+  // поле), до любого обращения к базе и до упоминания конкретной учётной
+  // записи. По времени отсюда узнаётся лишь то, что отправитель и так
+  // знает — прислал ли он пустое поле.
   if (!parsed.success) {
-    return { error: parsed.error.issues[0].message }
+    return {
+      error: parsed.error.issues[0].message,
+      values: { login: String(formData.get("login") ?? "") },
+    }
   }
 
   const login = parsed.data.login.toLowerCase()
@@ -1644,7 +1679,8 @@ export async function login(
   if (wait > 0) {
     return refuse(
       started,
-      `Слишком много попыток. Попробуй через ${minutes(wait)} мин.`
+      `Слишком много попыток. Попробуй через ${minutes(wait)} мин.`,
+      login
     )
   }
 
@@ -1657,9 +1693,16 @@ export async function login(
     !user.passwordHash ||
     !verifyPassword(parsed.data.password, user.passwordHash)
   ) {
-    byLogin.fail(login)
-    byAddress.fail(address)
-    return refuse(started, REFUSED)
+    // Блокировка обязана быть видна снаружи: журнал аудита пишет мутации,
+    // а это отказ. Без строки в серверном логе о переборе не узнает никто —
+    // смотреть его можно только командой /logs.
+    if (byLogin.fail(login)) {
+      console.warn(`вход заблокирован по логину: ${login}`)
+    }
+    if (byAddress.fail(address)) {
+      console.warn(`вход заблокирован по адресу: ${address}`)
+    }
+    return refuse(started, REFUSED, login)
   }
 
   byLogin.reset(login)
@@ -1685,18 +1728,42 @@ export async function logout(): Promise<void> {
  * Так первый вход возможен без ручного захода в базу, а на живом
  * контуре с людьми переменные уже ничего не делают.
  */
+let tableKnownNonEmpty = false
+
 async function bootstrapOwnerIfEmpty(): Promise<void> {
+  // Один процесс на контур, поэтому флага в памяти достаточно: после
+  // первого же непустого ответа лишний запрос на каждый вход не нужен.
+  if (tableKnownNonEmpty) return
+
   const { APP_BOOTSTRAP_LOGIN, APP_BOOTSTRAP_PASSWORD, APP_BOOTSTRAP_NAME } = env
   if (!APP_BOOTSTRAP_LOGIN || !APP_BOOTSTRAP_PASSWORD) return
-  if ((await prisma.user.count()) > 0) return
-  await prisma.user.create({
-    data: {
-      login: APP_BOOTSTRAP_LOGIN.toLowerCase(),
-      name: APP_BOOTSTRAP_NAME ?? "Владелец",
-      role: "admin",
-      passwordHash: hashPassword(APP_BOOTSTRAP_PASSWORD),
-    },
-  })
+  if ((await prisma.user.count()) > 0) {
+    tableKnownNonEmpty = true
+    return
+  }
+
+  try {
+    await prisma.user.create({
+      data: {
+        login: APP_BOOTSTRAP_LOGIN.toLowerCase(),
+        name: APP_BOOTSTRAP_NAME ?? "Владелец",
+        role: "admin",
+        passwordHash: hashPassword(APP_BOOTSTRAP_PASSWORD),
+      },
+    })
+  } catch (e) {
+    // Два одновременных входа на пустой базе видят count() == 0 оба, и
+    // второй упирается в уникальный индекс. Это не авария: запись уже
+    // создана, продолжаем вход обычным путём. Без перехвата человек,
+    // дважды нажавший «Войти» на чистом контуре, получил бы падение.
+    if (
+      !(e instanceof Prisma.PrismaClientKnownRequestError) ||
+      e.code !== "P2002"
+    ) {
+      throw e
+    }
+  }
+  tableKnownNonEmpty = true
 }
 ```
 
@@ -1726,7 +1793,13 @@ export function LoginForm() {
     <form action={action} className="flex w-full max-w-sm flex-col gap-4">
       <div className="flex flex-col gap-2">
         <Label htmlFor="login">Логин</Label>
-        <Input id="login" name="login" autoComplete="username" autoFocus />
+        <Input
+          id="login"
+          name="login"
+          autoComplete="username"
+          autoFocus
+          defaultValue={state?.values?.login ?? ""}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="password">Пароль</Label>
@@ -1845,24 +1918,34 @@ export async function createUser(
   formData: FormData
 ): Promise<FormState> {
   const actor = await requireRole("admin")
+  // Введённое возвращается вместе с любой ошибкой: React сбрасывает
+  // неконтролируемые поля после server action, и без этого форму из
+  // четырёх полей пришлось бы набирать заново из-за одной опечатки.
+  // Пароль не возвращаем никогда — он не должен уезжать обратно в разметку.
+  const values = {
+    login: String(formData.get("login") ?? ""),
+    name: String(formData.get("name") ?? ""),
+  }
   const parsed = createSchema.safeParse({
     login: formData.get("login"),
     name: formData.get("name"),
     role: formData.get("role"),
     password: formData.get("password"),
   })
-  if (!parsed.success) return { error: parsed.error.issues[0].message }
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0].message, values }
+  }
 
   // Политика пароля — из lib/auth/password.ts, а не длиной в схеме Zod.
   // Иначе правило «пароль из одних цифр не годится» существовало бы только
   // в модуле, а форма, которая заводит учётные записи, его не применяла бы.
   const passwordError = validatePassword(parsed.data.password)
-  if (passwordError) return { error: passwordError }
+  if (passwordError) return { error: passwordError, values }
 
   const exists = await prisma.user.findUnique({
     where: { login: parsed.data.login },
   })
-  if (exists) return { error: "Такой логин уже занят" }
+  if (exists) return { error: "Такой логин уже занят", values }
 
   const user = await prisma.user.create({
     data: {
@@ -1981,11 +2064,11 @@ export function UserForm() {
     <form action={action} className="flex flex-col gap-4 sm:flex-row sm:items-end">
       <div className="flex flex-col gap-2">
         <Label htmlFor="login">Логин</Label>
-        <Input id="login" name="login" />
+        <Input id="login" name="login" defaultValue={state?.values?.login ?? ""} />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="name">Имя</Label>
-        <Input id="name" name="name" />
+        <Input id="name" name="name" defaultValue={state?.values?.name ?? ""} />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="role">Роль</Label>
@@ -2458,13 +2541,21 @@ export async function createExpense(
   formData: FormData
 ): Promise<FormState> {
   const actor = await requireRole("editor")
+  const values = {
+    date: String(formData.get("date") ?? ""),
+    title: String(formData.get("title") ?? ""),
+    category: String(formData.get("category") ?? ""),
+    amount: String(formData.get("amount") ?? ""),
+  }
   const parsed = schema.safeParse({
     date: formData.get("date"),
     title: formData.get("title"),
     category: formData.get("category"),
     amount: formData.get("amount"),
   })
-  if (!parsed.success) return { error: parsed.error.issues[0].message }
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0].message, values }
+  }
 
   // Сумма разбирается отдельно, а не цепочкой transform+refine внутри схемы:
   // так сообщение об ошибке пишется там же, где принимается решение,
@@ -2473,17 +2564,20 @@ export async function createExpense(
   // «2026-02-31» проходит проверку формата, но движок молча переносит её
   // на 3 марта. parseDateInputValue такую сверку делает.
   const date = parseDateInputValue(parsed.data.date)
-  if (date === null) return { error: "Дата не похожа на дату" }
+  if (date === null) return { error: "Дата не похожа на дату", values }
 
   const amountMinor = parseMoneyToMinor(parsed.data.amount)
-  if (amountMinor === null) return { error: "Сумма не похожа на число" }
-  if (amountMinor <= 0) return { error: "Сумма должна быть больше нуля" }
+  if (amountMinor === null) return { error: "Сумма не похожа на число", values }
+  if (amountMinor <= 0) return { error: "Сумма должна быть больше нуля", values }
   // Граница не выдумана: amountMinor хранится как Int, а это int4 в
   // PostgreSQL — 2 147 483 647 копеек. Без этой проверки сумма прошла бы
   // разбор и упала в базе ошибкой драйвера, которую специалисту читать
   // нечем. Нужны суммы больше — это BigInt в схеме, отдельное решение.
   if (amountMinor > MAX_AMOUNT_MINOR) {
-    return { error: `Сумма больше предельной (${formatMoney(MAX_AMOUNT_MINOR)})` }
+    return {
+      error: `Сумма больше предельной (${formatMoney(MAX_AMOUNT_MINOR)})`,
+      values,
+    }
   }
 
   const expense = await prisma.expense.create({
@@ -2538,11 +2632,16 @@ export function ExpenseForm({ today }: { today: string }) {
     >
       <div className="flex flex-col gap-2">
         <Label htmlFor="date">Дата</Label>
-        <Input id="date" name="date" type="date" defaultValue={today} />
+        <Input
+          id="date"
+          name="date"
+          type="date"
+          defaultValue={state?.values?.date || today}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="title">Назначение</Label>
-        <Input id="title" name="title" />
+        <Input id="title" name="title" defaultValue={state?.values?.title ?? ""} />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="category">Категория</Label>
@@ -2561,7 +2660,13 @@ export function ExpenseForm({ today }: { today: string }) {
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="amount">Сумма</Label>
-        <Input id="amount" name="amount" inputMode="decimal" placeholder="1 234,56" />
+        <Input
+          id="amount"
+          name="amount"
+          inputMode="decimal"
+          placeholder="1 234,56"
+          defaultValue={state?.values?.amount ?? ""}
+        />
       </div>
       <Button type="submit" disabled={pending}>
         Добавить
@@ -4089,6 +4194,11 @@ server {
     location / {
         proxy_pass http://127.0.0.1:${PORT};
         proxy_set_header Host \$host;
+        # Адрес сокета, а не цепочка: $proxy_add_x_forwarded_for дописывает
+        # реальный адрес к тому, что прислал клиент, и первый сегмент там
+        # подконтролен клиенту. Ограничение попыток по адресу читает
+        # X-Real-IP именно поэтому.
+        proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
     }
