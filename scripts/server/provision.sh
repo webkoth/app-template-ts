@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Заводит место под новое приложение на общем VPS.
+# Ставится как /usr/local/bin/app-provision, запускается через sudo.
+#
+# Ничего не создаёт, пока все проверки не прошли: половина контура хуже,
+# чем его отсутствие — её потом никто не найдёт и не уберёт.
+set -euo pipefail
+
+SLUG="${1:-}"
+PORT_FROM=3020
+PORT_TO=3099
+MIN_FREE_MB=4096      # место под сборку Next.js и node_modules
+MIN_FREE_RAM_MB=512   # чтобы не выдавить соседей в swap
+BASE_DOMAIN="161.104.50.20.sslip.io"
+
+die() { echo "ОШИБКА: $*" >&2; exit 1; }
+
+[[ -n "$SLUG" ]] || die "нужен слаг приложения: app-provision <слаг>"
+[[ "$SLUG" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "слаг: латиница в нижнем регистре, цифры и дефис, 2–31 символ"
+[[ $EUID -eq 0 ]] || die "запускать через sudo"
+
+# --- Проверки: слаг свободен ---
+[[ -d "/var/www/$SLUG" ]] && die "каталог /var/www/$SLUG уже есть"
+[[ -f "/etc/nginx/sites-available/$SLUG" ]] && die "vhost $SLUG уже есть"
+sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${SLUG}_prod'" | grep -q 1 \
+  && die "база ${SLUG}_prod уже есть"
+sudo -u deploy PM2_HOME=/home/deploy/.pm2 pm2 describe "$SLUG" >/dev/null 2>&1 \
+  && die "процесс pm2 $SLUG уже есть"
+
+# --- Проверки: ресурсы ---
+FREE_MB=$(df -Pm / | awk 'NR==2 {print $4}')
+[[ "$FREE_MB" -ge "$MIN_FREE_MB" ]] || die "на / свободно ${FREE_MB} МБ, нужно ${MIN_FREE_MB}"
+FREE_RAM_MB=$(free -m | awk '/^Mem:/ {print $7}')
+[[ "$FREE_RAM_MB" -ge "$MIN_FREE_RAM_MB" ]] || die "свободной памяти ${FREE_RAM_MB} МБ, нужно ${MIN_FREE_RAM_MB}"
+
+# --- Свободный порт ---
+PORT=""
+for p in $(seq "$PORT_FROM" "$PORT_TO"); do
+  if ! ss -ltn "sport = :$p" | grep -q LISTEN; then PORT="$p"; break; fi
+done
+[[ -n "$PORT" ]] || die "свободных портов в диапазоне ${PORT_FROM}–${PORT_TO} нет"
+
+DOMAIN="${SLUG}.${BASE_DOMAIN}"
+DB_PASS=$(openssl rand -hex 24)
+AUTH_SECRET=$(openssl rand -hex 32)
+BOOTSTRAP_PASS=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-16)
+
+echo "Готовлю $SLUG: порт $PORT, домен $DOMAIN"
+
+# --- PostgreSQL ---
+sudo -u postgres psql -v ON_ERROR_STOP=1 <<SQL
+CREATE ROLE ${SLUG}_app LOGIN PASSWORD '${DB_PASS}';
+CREATE DATABASE ${SLUG}_prod OWNER ${SLUG}_app;
+SQL
+
+# --- Каталог и окружение ---
+install -d -o deploy -g deploy -m 755 "/var/www/$SLUG"
+install -o deploy -g deploy -m 600 /dev/null "/var/www/$SLUG/.env"
+cat > "/var/www/$SLUG/.env" <<ENV
+DATABASE_URL="postgresql://${SLUG}_app:${DB_PASS}@localhost:5432/${SLUG}_prod"
+APP_ENV="production"
+APP_AUTH_SECRET="${AUTH_SECRET}"
+COOKIE_SECURE="true"
+APP_BOOTSTRAP_LOGIN="owner"
+APP_BOOTSTRAP_PASSWORD="${BOOTSTRAP_PASS}"
+APP_BOOTSTRAP_NAME="Владелец"
+ENV
+chown deploy:deploy "/var/www/$SLUG/.env"
+chmod 600 "/var/www/$SLUG/.env"
+
+# Порт нужен деплою: он поднимает процесс, если тот ещё не существует.
+echo "PORT=${PORT}" > "/var/www/$SLUG/.deploy-env"
+chown deploy:deploy "/var/www/$SLUG/.deploy-env"
+
+# --- Ключ 1: сервер → GitHub (тянуть приватный репозиторий) ---
+sudo -u deploy ssh-keygen -q -t ed25519 -N "" \
+  -f "/home/deploy/.ssh/${SLUG}_repo" -C "${SLUG}-repo@server"
+cat >> /home/deploy/.ssh/config <<CFG
+
+Host github.com-${SLUG}
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/${SLUG}_repo
+CFG
+chown deploy:deploy /home/deploy/.ssh/config
+chmod 600 /home/deploy/.ssh/config
+
+# --- Ключ 2: Actions → сервер ---
+# Приватную часть не печатаем: её забирает app-deploy-key по конвейеру.
+sudo -u deploy ssh-keygen -q -t ed25519 -N "" \
+  -f "/home/deploy/.ssh/${SLUG}_actions" -C "${SLUG}-actions@github"
+cat "/home/deploy/.ssh/${SLUG}_actions.pub" >> /home/deploy/.ssh/authorized_keys
+chown deploy:deploy /home/deploy/.ssh/authorized_keys
+chmod 600 /home/deploy/.ssh/authorized_keys
+
+# --- nginx ---
+cat > "/etc/nginx/sites-available/$SLUG" <<CONF
+server {
+    listen 80;
+    server_name ${DOMAIN};
+    location / {
+        proxy_pass http://127.0.0.1:${PORT};
+        proxy_set_header Host \$host;
+        # Адрес сокета, а не цепочка: $proxy_add_x_forwarded_for дописывает
+        # реальный адрес к тому, что прислал клиент, и первый сегмент там
+        # подконтролен клиенту. Ограничение попыток по адресу читает
+        # X-Real-IP именно поэтому.
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+}
+CONF
+ln -sf "/etc/nginx/sites-available/$SLUG" "/etc/nginx/sites-enabled/$SLUG"
+nginx -t   # обязательно до reload: битый конфиг положит все сайты сервера
+systemctl reload nginx
+certbot --nginx -n --agree-tos --redirect -d "$DOMAIN" --register-unsafely-without-email
+nginx -t && systemctl reload nginx
+
+# --- Ежедневная копия базы ---
+install -d -o deploy -g deploy "/home/deploy/backups/$SLUG"
+cat > "/etc/cron.d/${SLUG}-backup" <<CRON
+# Ночная копия ${SLUG}_prod. Хранение: 14 дней плюс по одной на 1-е число.
+17 3 * * * deploy pg_dump ${SLUG}_prod | gzip > /home/deploy/backups/${SLUG}/${SLUG}-\$(date +\%F-\%H\%M).sql.gz 2>/dev/null
+37 3 * * * deploy find /home/deploy/backups/${SLUG} -name '*.sql.gz' -mtime +14 ! -name '*-01-*' -delete
+CRON
+chmod 644 "/etc/cron.d/${SLUG}-backup"
+
+# --- Ops-скрипты ---
+cat > "/usr/local/bin/${SLUG}-status" <<OPS
+#!/usr/bin/env bash
+set -u
+export PM2_HOME=/home/deploy/.pm2
+pm2 describe ${SLUG} | grep -E 'status|uptime|restarts' || echo "процесс ${SLUG} не запущен"
+echo "HTTP: \$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${PORT}/)"
+echo "последняя копия: \$(ls -t /home/deploy/backups/${SLUG}/*.sql.gz 2>/dev/null | head -1 || echo 'нет')"
+OPS
+cat > "/usr/local/bin/${SLUG}-logs" <<OPS
+#!/usr/bin/env bash
+set -u
+LINES=\${1:-100}
+[ "\$LINES" -gt 1000 ] && LINES=1000
+export PM2_HOME=/home/deploy/.pm2
+pm2 logs ${SLUG} --lines "\$LINES" --nostream
+OPS
+chmod 755 "/usr/local/bin/${SLUG}-status" "/usr/local/bin/${SLUG}-logs"
+
+# --- Права ops ---
+cat > "/etc/sudoers.d/${SLUG}-ops" <<SUDO
+ops ALL=(root) NOPASSWD: /usr/local/bin/${SLUG}-status, /usr/local/bin/${SLUG}-logs, /usr/local/bin/app-deploy-key ${SLUG}, /usr/local/bin/app-secret ${SLUG} *
+SUDO
+chmod 440 "/etc/sudoers.d/${SLUG}-ops"
+visudo -c -f "/etc/sudoers.d/${SLUG}-ops"
+
+# --- Итог ---
+cat <<OUT
+
+Готово. Контур $SLUG подготовлен.
+
+  Адрес:        https://${DOMAIN}
+  Порт:         ${PORT}
+  База:         ${SLUG}_prod
+
+Публичный ключ для Deploy keys репозитория (доступ только на чтение):
+
+$(cat "/home/deploy/.ssh/${SLUG}_repo.pub")
+
+Дальше:
+  1. добавь ключ выше в репозиторий: Settings → Deploy keys (read-only);
+  2. приватный ключ для Actions забери конвейером, не показывая на экране:
+     ssh ops@<сервер> sudo app-deploy-key ${SLUG} | gh secret set DEPLOY_SSH_KEY
+  3. пароль первого входа: sudo app-secret ${SLUG} APP_BOOTSTRAP_PASSWORD
+     Передай его владельцу лично. После первого входа владелец меняет
+     пароль, а APP_BOOTSTRAP_* убирается из /var/www/${SLUG}/.env.
+OUT
