@@ -5,7 +5,7 @@ import type { Role } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import { env } from "@/lib/env"
 import { AUTH_COOKIE, verifySessionToken } from "@/lib/auth/token"
-import { ROLES } from "@/lib/domain/roles"
+import { ROLES, type RoleName } from "@/lib/domain/roles"
 
 export interface SessionUser {
   id: string
@@ -16,7 +16,11 @@ export interface SessionUser {
 
 // Ранг ролей — порядок в ROLES. Сравнение по индексу, а не по строке:
 // «больше прав» иначе пришлось бы выражать заново в каждой проверке.
-const RANK: readonly string[] = ROLES
+//
+// Аннотации типа здесь намеренно нет: выведенный литеральный тип заставляет
+// компилятор ругаться, если в схему добавят роль, а в ROLES забудут. С
+// аннотацией readonly string[] эта проверка гаснет.
+const RANK = ROLES
 
 /**
  * Пользователь текущей сессии или null. cache() держит один запрос к базе
@@ -54,8 +58,23 @@ export async function requireUser(): Promise<SessionUser> {
   return user
 }
 
-export async function requireRole(min: Role): Promise<SessionUser> {
+export async function requireRole(min: RoleName): Promise<SessionUser> {
   const user = await requireUser()
-  if (RANK.indexOf(user.role) < RANK.indexOf(min)) redirect("/")
+  const need = RANK.indexOf(min)
+  const has = RANK.indexOf(user.role)
+
+  // Неизвестная роль — отказ, а не пропуск. Без этой проверки indexOf вернул
+  // бы -1, и условие «has < -1» оказалось бы ложным для любой существующей
+  // роли: разграничение пустило бы каждого вместо того, чтобы не пустить
+  // никого. Ошибка настройки обязана закрывать доступ, а не открывать.
+  if (need < 0 || has < 0 || has < need) {
+    // В журнал аудита не пишем — там мутации данных, а это отказ. Но в
+    // серверный лог попасть обязано: иначе о попытках обойти права не
+    // узнает никто, а посмотреть их можно только командой /logs.
+    console.warn(
+      `доступ отклонён: ${user.login} (${user.role}) требовалось ${min}`
+    )
+    redirect("/")
+  }
   return user
 }
