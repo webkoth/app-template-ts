@@ -1473,7 +1473,13 @@ git commit -m "feat: оболочка приложения — лейаут, н�
 ### Задача 10: Вход
 
 **Files:**
-- Create: `app/login/page.tsx`, `app/login/actions.ts`, `app/login/login-form.tsx`
+- Create: `app/login/page.tsx`, `app/login/login-form.tsx`
+- Modify: `app/login/actions.ts`
+
+`app/login/actions.ts` уже существует: задача 9 завела его с одним `logout`,
+потому что `components/site-nav.tsx` импортирует этот экшен, а без него не
+собиралось ничего. Тело `logout` там уже такое, как ниже, — **сохрани его
+без изменений**, иначе кнопка выхода в навигации перестанет работать.
 
 - [ ] **Шаг 1: `app/login/actions.ts`**
 
