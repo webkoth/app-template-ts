@@ -16,6 +16,7 @@
     "format:check": "prettier --check \"**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "pretest:e2e": "node scripts/prepare-e2e-db.mjs",
     "test:e2e": "playwright test",
     "postinstall": "prisma generate"
   },
