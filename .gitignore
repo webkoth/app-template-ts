@@ -33,6 +33,8 @@ pnpm-debug.log*
 # env files (can opt-in for committing if needed)
 .env*
 !.env.example
+# порт контура, кладёт app-provision на сервере
+.deploy-env
 
 # typescript
 *.tsbuildinfo

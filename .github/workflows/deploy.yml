@@ -58,9 +58,15 @@ jobs:
           cd "$DIR"
           source "$DIR/.deploy-env"   # даёт PORT
 
-          # Первый деплой: кода ещё нет, клонируем через alias с ключом репо.
+          # Первый деплой: кода ещё нет. Клонировать нельзя — каталог не пуст:
+          # app-provision положил туда .env и .deploy-env, а git clone в непустой
+          # каталог отказывается («destination path already exists and is not an
+          # empty directory»), и первый деплой не проходил вовсе. Репозиторий
+          # разворачивается на месте. Файлы окружения при этом целы: reset --hard
+          # не трогает то, что не отслеживается.
           if [ ! -d "$DIR/.git" ]; then
-            git clone "git@github.com-$SLUG:${{ github.repository }}.git" .
+            git init -q -b main
+            git remote add origin "git@github.com-$SLUG:${{ github.repository }}.git"
           fi
 
           git fetch origin main
