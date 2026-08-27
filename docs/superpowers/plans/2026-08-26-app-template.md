@@ -2371,6 +2371,18 @@ export default async function AuditPage() {
           </TableRow>
         </TableHeader>
         <TableBody>
+          {/*
+            Пустая таблица из одних заголовков читается как поломка. Строка
+            о том, что записей нет, отличает «пусто» от «сломано» — на
+            свежем контуре это первое, что увидит человек.
+          */}
+          {rows.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={5} className="text-muted-foreground">
+                Записей пока нет.
+              </TableCell>
+            </TableRow>
+          ) : null}
           {rows.map((r) => (
             <TableRow key={r.id}>
               <TableCell>{formatDateTime(r.ts)}</TableCell>
@@ -2814,6 +2826,15 @@ export default async function ExpensesPage() {
           </TableRow>
         </TableHeader>
         <TableBody>
+          {rows.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={4} className="text-muted-foreground">
+                {canWrite
+                  ? "Пока ничего не добавлено — заполни форму выше."
+                  : "Пока ничего не добавлено."}
+              </TableCell>
+            </TableRow>
+          ) : null}
           {rows.map((r) => (
             <TableRow key={r.id}>
               <TableCell>{formatDate(r.date)}</TableCell>
@@ -3656,6 +3677,9 @@ git commit -m "test: e2e-смоук входа, прав и образцовой
 - Сложные страницы: сначала план — структура страницы и список компонентов
   реестра, потом код.
 - Собирай страницы из блоков-секций, а не одним полотном.
+- У каждого списка есть пустое состояние. Таблица из одних заголовков
+  читается как поломка, и на свежем контуре это первое, что видит человек.
+  Одна строка, отличающая «пусто» от «сломано», обязательна.
 - Наращивай вертикальными срезами: один роут → его layout → один работающий
   экран → следующий срез.
 - После каждого изменения: `npm run typecheck` и `npm run lint`, затем
