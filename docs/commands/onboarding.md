@@ -50,15 +50,27 @@
 | Что | Где |
 |---|---|
 | имя пакета | `package.json` |
-| имя базы | `.env`, `.env.example`, `.github/workflows/deploy.yml` |
+| имя базы | `.env.example`, `.github/workflows/deploy.yml` |
 | имя куки сессии | `lib/auth/token.ts` |
 | имя процесса и слаг | `.github/workflows/deploy.yml`, `backup.yml` |
 | заголовки | `AGENTS.md`, `CLAUDE.md`, `README.md`, `app/layout.tsx` |
 | правило `gh` | `.claude/settings.json` |
-| имя тестовой базы | `.github/workflows/deploy.yml`, `scripts/prepare-e2e-db.mjs` |
+| имя тестовой базы | `.github/workflows/deploy.yml`, `scripts/prepare-e2e-db.mjs`, `lib/env-schema.test.ts`, `tests/e2e/db-url.ts` |
 
 Глобальный `sed` сломает половину молча: одно и то же слово в разных файлах
 значит разное, и часть вхождений менять нельзя.
+
+Смысл различается и **внутри одного файла**. В `README.md` заголовок — это
+имя приложения и подлежит замене, а `git clone …/webkoth/app-template` и
+«установка из шаблона app-template» — имя репозитория-источника, его трогать
+нельзя. Читай каждое вхождение, а не файл целиком.
+
+`.env` в таблице нет намеренно: на этом шаге его ещё не существует, он
+появляется в шаге F копированием уже переименованного `.env.example`.
+
+После правок прогони поиск ещё раз — `node scripts/onboarding-check.mjs`
+покажет строку «переименование». Она обязана стать `OK`; если нет, поиск
+назовёт оставшиеся файлы.
 
 ## E. Репозиторий
 
