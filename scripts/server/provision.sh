@@ -188,7 +188,12 @@ set -u
 export PM2_HOME=/home/deploy/.pm2
 pm2 describe ${SLUG} | grep -E 'status|uptime|restarts' || echo "процесс ${SLUG} не запущен"
 echo "HTTP: \$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${PORT}/)"
-echo "последняя копия: \$(ls -t /home/deploy/backups/${SLUG}/*.sql.gz 2>/dev/null | head -1 || echo 'нет')"
+# Запасное значение подставляется раскрытием переменной, а не через || после
+# head: head завершается успешно и на пустом вводе, поэтому запасной echo не
+# срабатывал бы никогда — строка молча оставалась бы пустой, и «копий нет»
+# выглядело бы как обычный вывод. Проверено на живом контуре.
+LAST=\$(ls -t /home/deploy/backups/${SLUG}/*.sql.gz 2>/dev/null | head -1)
+echo "последняя копия: \${LAST:-нет}"
 OPS
 cat > "/usr/local/bin/${SLUG}-logs" <<OPS
 #!/usr/bin/env bash
