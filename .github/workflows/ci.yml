@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    # Переменные заданы на весь job, а не на шаг сборки: любой модуль,
+    # который импортирует lib/env.ts, требует их уже при импорте — а такой
+    # модуль однажды окажется в цепочке импортов теста.
+    env:
+      DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+      APP_ENV: local
+      APP_AUTH_SECRET: ci-build-secret-not-used-anywhere-real
+      COOKIE_SECURE: "false"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build

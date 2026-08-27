@@ -1,0 +1,85 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: apptemplate_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/apptemplate_test
+      APP_ENV: local
+      APP_AUTH_SECRET: e2e-secret-not-used-anywhere-real-000000
+      COOKIE_SECURE: "false"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npx prisma migrate deploy
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
+  deploy:
+    needs: quality
+    runs-on: ubuntu-latest
+    concurrency: deploy
+    steps:
+      - name: Доставка на контур
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H ${{ secrets.SERVER_HOST }} >> ~/.ssh/known_hosts 2>/dev/null
+          ssh deploy@${{ secrets.SERVER_HOST }} 'bash -s' <<'EOF'
+          set -euo pipefail
+          SLUG=apptemplate
+          DIR=/var/www/$SLUG
+          cd "$DIR"
+          source "$DIR/.deploy-env"   # даёт PORT
+
+          # Первый деплой: кода ещё нет, клонируем через alias с ключом репо.
+          if [ ! -d "$DIR/.git" ]; then
+            git clone "git@github.com-$SLUG:${{ github.repository }}.git" .
+          fi
+
+          git fetch origin main
+          git reset --hard origin/main
+          npm ci
+          npx prisma migrate deploy
+          npm run build
+
+          export PM2_HOME=/home/deploy/.pm2
+          if pm2 describe "$SLUG" > /dev/null 2>&1; then
+            pm2 reload "$SLUG" --update-env
+          else
+            pm2 start npm --name "$SLUG" --cwd "$DIR" -- start -- -p "$PORT"
+            pm2 save
+          fi
+
+          sleep 3
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/")
+          # 307 — переброс на форму входа, это норма для живого контура.
+          case "$CODE" in 200|307) ;; *) echo "контур ответил $CODE"; exit 1 ;; esac
+          echo "доставлено: $(git rev-parse --short HEAD)"
+          EOF
