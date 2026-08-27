@@ -15,6 +15,21 @@ BASE_DOMAIN="161.104.50.20.sslip.io"
 
 die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
+# Откат при сбое посередине. Без него упавший certbot (лимит сертификатов,
+# недоступный домен) оставлял бы базу, каталог с секретами, ключи и, может
+# быть, включённый vhost — а повторный запуск отказывал бы, потому что
+# каталог уже есть. Специалист оказывался заперт без описанной процедуры
+# уборки.
+#
+# Половина контура хуже его отсутствия — это и в предпроверках, и здесь.
+PROVISIONED=0
+cleanup() {
+  [[ "$PROVISIONED" -eq 1 ]] && return 0
+  echo "Откатываю незавершённый провижининг ${SLUG}…" >&2
+  /usr/local/bin/app-deprovision "$SLUG" --force >&2 || true
+}
+trap cleanup EXIT
+
 [[ -n "$SLUG" ]] || die "нужен слаг приложения: app-provision <слаг>"
 [[ "$SLUG" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "слаг: латиница в нижнем регистре, цифры и дефис, 2–31 символ"
 [[ $EUID -eq 0 ]] || die "запускать через sudo"
@@ -71,6 +86,7 @@ chmod 600 "/var/www/$SLUG/.env"
 # Порт нужен деплою: он поднимает процесс, если тот ещё не существует.
 echo "PORT=${PORT}" > "/var/www/$SLUG/.deploy-env"
 chown deploy:deploy "/var/www/$SLUG/.deploy-env"
+chmod 644 "/var/www/$SLUG/.deploy-env"
 
 # --- Ключ 1: сервер → GitHub (тянуть приватный репозиторий) ---
 sudo -u deploy ssh-keygen -q -t ed25519 -N "" \
@@ -119,9 +135,21 @@ nginx -t && systemctl reload nginx
 
 # --- Ежедневная копия базы ---
 install -d -o deploy -g deploy "/home/deploy/backups/$SLUG"
+# Пароль роли — в .pgpass пользователя deploy, а не в строке cron:
+# /etc/cron.d читается всеми, и пароль базы оказался бы у любого на сервере.
+touch /home/deploy/.pgpass
+chmod 600 /home/deploy/.pgpass
+chown deploy:deploy /home/deploy/.pgpass
+echo "localhost:5432:${SLUG}_prod:${SLUG}_app:${DB_PASS}" >> /home/deploy/.pgpass
+
 cat > "/etc/cron.d/${SLUG}-backup" <<CRON
 # Ночная копия ${SLUG}_prod. Хранение: 14 дней плюс по одной на 1-е число.
-17 3 * * * deploy pg_dump ${SLUG}_prod | gzip > /home/deploy/backups/${SLUG}/${SLUG}-\$(date +\%F-\%H\%M).sql.gz 2>/dev/null
+#
+# Роль указана явно. Без -U pg_dump пошёл бы в базу под ролью deploy —
+# такой в PostgreSQL нет, и копия не снималась бы каждую ночь молча.
+# Ошибки идут в лог, а не в /dev/null: незаметно сломанный бэкап хуже
+# отсутствующего, потому что на него рассчитывают.
+17 3 * * * deploy pg_dump -U ${SLUG}_app -h localhost ${SLUG}_prod 2>>/home/deploy/backups/${SLUG}/backup.log | gzip > /home/deploy/backups/${SLUG}/${SLUG}-\$(date +\%F-\%H\%M).sql.gz
 37 3 * * * deploy find /home/deploy/backups/${SLUG} -name '*.sql.gz' -mtime +14 ! -name '*-01-*' -delete
 CRON
 chmod 644 "/etc/cron.d/${SLUG}-backup"
@@ -151,6 +179,8 @@ ops ALL=(root) NOPASSWD: /usr/local/bin/${SLUG}-status, /usr/local/bin/${SLUG}-l
 SUDO
 chmod 440 "/etc/sudoers.d/${SLUG}-ops"
 visudo -c -f "/etc/sudoers.d/${SLUG}-ops"
+
+PROVISIONED=1
 
 # --- Итог ---
 cat <<OUT

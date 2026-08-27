@@ -18,6 +18,7 @@ df -h /; free -h
 
 ```bash
 install -m 755 scripts/server/provision.sh      /usr/local/bin/app-provision
+install -m 755 scripts/server/deprovision.sh    /usr/local/bin/app-deprovision
 install -m 755 scripts/server/app-deploy-key.sh /usr/local/bin/app-deploy-key
 install -m 755 scripts/server/app-secret.sh     /usr/local/bin/app-secret
 ```
