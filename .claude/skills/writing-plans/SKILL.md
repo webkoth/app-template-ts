@@ -13,7 +13,7 @@ Assume they are a skilled developer, but know almost nothing about our toolset o
 
 **Announce at start:** "I'm using the writing-plans skill to create the implementation plan."
 
-**Context:** Work happens in `feature/*` branches of the finflow repo; delivery goes through the /ship command (see CLAUDE.md).
+**Context:** Work happens in `feature/*` branches; delivery goes through the /ship command (see AGENTS.md).
 
 **Save plans to:** `docs/superpowers/plans/YYYY-MM-DD-<feature-name>.md`
 - (User preferences for plan location override this default)

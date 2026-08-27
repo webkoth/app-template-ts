@@ -11,7 +11,7 @@ Load plan, review critically, execute all tasks, report when complete.
 
 **Announce at start:** "I'm using the executing-plans skill to implement this plan."
 
-**Note:** This is the standard plan-execution skill for finflow. Follow the plan task-by-task with the checkpoints below.
+**Note:** This is the standard plan-execution skill for this project. Follow the plan task-by-task with the checkpoints below.
 
 ## The Process
 
@@ -33,8 +33,8 @@ For each task:
 
 When all plan tasks are complete:
 - Run the project checks: `npm run format && npm run lint && npm run typecheck && npm run test`
-- Follow the delivery process from CLAUDE.md — use the /ship command to deliver to the dev environment
-- Do NOT merge branches or create PRs yourself; production releases go through the developer via /request-prod
+- Follow the delivery process from AGENTS.md — use the /ship command to deliver to the contour
+- Do NOT merge feature branches into `main` outside /ship: the contour is live, and /ship is what runs the checks
 
 ## When to Stop and Ask for Help
 
@@ -67,4 +67,4 @@ When all plan tasks are complete:
 **Required workflow skills:**
 - **writing-plans** - Creates the plan this skill executes
 
-**Completion:** project checks + /ship to dev (see CLAUDE.md); production goes through the developer via /request-prod
+**Completion:** project checks + /ship (see AGENTS.md); the contour is production, there is no second environment
