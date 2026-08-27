@@ -69,14 +69,25 @@ const renamed = git
         " ':!docs/commands/onboarding.md'"
     )
   : null
+// Заголовок README ищется отдельно и точным шаблоном. Общий поиск его не
+// видит: там дефисная форма, а не идентификатор. Добавить «app-template» в
+// общий шаблон нельзя — тогда вечно находились бы ссылки вида
+// «git clone …/webkoth/app-template», которые трогать как раз нельзя, и
+// проверка снова стала бы невыполнимой. Заголовок отличается от ссылок
+// началом строки, и этого достаточно.
+const heading = git ? version('git grep -l "^# app-template" -- README.md') : null
+const leftovers = renamed || heading
+
 add(
   "переименование",
-  !git ? "WARN" : renamed ? "WARN" : "OK",
+  !git ? "WARN" : leftovers ? "WARN" : "OK",
   !git
     ? "не проверено: git недоступен"
     : renamed
       ? "остались шаблонные идентификаторы"
-      : ""
+      : heading
+        ? "заголовок README остался шаблонным"
+        : ""
 )
 
 const bootstrap = existsSync("AGENTS.md") && readFileSync("AGENTS.md", "utf8").includes("BOOTSTRAP_ONLY_START")
