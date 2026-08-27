@@ -1244,7 +1244,23 @@ git commit -m "feat: сессия, журнал аудита и гейт неа�
 ### Задача 9: Оболочка приложения
 
 **Files:**
-- Create: `scripts/build-info.mjs`, `app/layout.tsx`, `app/error.tsx`, `app/not-found.tsx`, `components/page-main.tsx`, `components/site-nav.tsx`, `components/theme-provider.tsx`
+- Create: `scripts/build-info.mjs`, `app/layout.tsx`, `app/error.tsx`, `app/not-found.tsx`, `components/page-main.tsx`, `components/site-nav.tsx`, `components/theme-provider.tsx`, `app/login/actions.ts`
+
+`app/login/actions.ts` заводится здесь с одним экшеном `logout`: его
+импортирует `components/site-nav.tsx`, и без него не собирается ничего.
+Задача 10 дополнит файл входом, сохранив `logout` без изменений.
+
+```ts
+"use server"
+
+import { redirect } from "next/navigation"
+import { clearSessionCookie } from "@/lib/auth/cookie"
+
+export async function logout(): Promise<void> {
+  await clearSessionCookie()
+  redirect("/login")
+}
+```
 
 - [ ] **Шаг 1: `scripts/build-info.mjs`**
 
@@ -1385,12 +1401,32 @@ export const metadata: Metadata = {
   description: "Внутреннее приложение",
 }
 
+/**
+ * Сессия в лейауте нужна только для навигации, поэтому её сбой не должен
+ * ронять страницу. При недоступной базе иначе не открылась бы и форма
+ * входа: человек увидел бы экран ошибки вместо страницы, на которой можно
+ * хотя бы прочитать, что происходит. Войти при упавшей базе всё равно
+ * нельзя — но «форма не принимает пароль» и «приложение не открывается»
+ * это разные аварии, и вторую диагностировать нечем.
+ *
+ * Проверку прав это не ослабляет: страницы зовут requireUser отдельно, и
+ * там сбой обязан быть громким.
+ */
+async function navUser() {
+  try {
+    return await getSessionUser()
+  } catch (e) {
+    console.error("layout: сессию прочитать не удалось", e)
+    return null
+  }
+}
+
 export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
-  const user = await getSessionUser()
+  const user = await navUser()
   return (
     <html lang="ru" suppressHydrationWarning>
       <body className="bg-background text-foreground antialiased">
