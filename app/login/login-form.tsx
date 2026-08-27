@@ -16,7 +16,15 @@ export function LoginForm() {
     <form action={action} className="flex w-full max-w-sm flex-col gap-4">
       <div className="flex flex-col gap-2">
         <Label htmlFor="login">Логин</Label>
+        {/*
+          key привязан к значению: defaultValue применяется только при
+          монтировании, и без пересоздания поля Base UI предупреждает о
+          смене значения у неконтролируемого контрола, а показанное не
+          обновляется. Контролируемое поле здесь было бы дороже: состояние
+          ради одного случая — вернуть введённое после отказа.
+        */}
         <Input
+          key={state?.values?.login ?? ""}
           id="login"
           name="login"
           autoComplete="username"
