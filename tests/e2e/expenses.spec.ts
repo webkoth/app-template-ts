@@ -2,9 +2,10 @@ import { expect, test, type Page } from "@playwright/test"
 import { makeUser, prisma, signIn } from "./helpers"
 
 // См. пояснение в auth.spec.ts: getByRole("alert") ловит и announcer
-// Next.js App Router, и настоящее сообщение формы — сужаем до <p>.
+// Next.js App Router, и настоящее сообщение формы — сужаем областью формы,
+// а не тегом (у ошибки в разных местах приложения разный тег).
 function alert(page: Page) {
-  return page.locator('p[role="alert"]')
+  return page.locator("form").getByRole("alert")
 }
 
 test("editor заводит расход, и он попадает в журнал аудита", async ({

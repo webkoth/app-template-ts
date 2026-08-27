@@ -4,10 +4,12 @@ import { makeUser, prisma, signIn } from "./helpers"
 // Next.js App Router рендерит собственный announcer в теневом DOM —
 // <div role="alert"> для скринридеров, всегда на странице и не зависящий
 // от сообщений формы. page.getByRole("alert") видит оба элемента и падает
-// со strict-mode violation. Формы приложения выводят ошибку через <p
-// role="alert">, поэтому тег сужает локатор до настоящего сообщения.
+// со strict-mode violation. Сужаем областью, а не тегом: announcer лежит
+// вне формы, а тег ошибки в разных местах приложения разный (например,
+// в role-cell.tsx это <span>) — привязка к тегу однажды снова зацепит
+// announcer или вовсе перестанет находить сообщение.
 function alert(page: Page) {
-  return page.locator('p[role="alert"]')
+  return page.locator("form").getByRole("alert")
 }
 
 test("неавторизованного перебрасывает на вход", async ({ page }) => {
