@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { unstable_rethrow } from "next/navigation"
 import { getSessionUser } from "@/lib/auth/session"
 import { SiteNav } from "@/components/site-nav"
 import { ThemeProvider } from "@/components/theme-provider"
@@ -24,6 +25,12 @@ async function navUser() {
   try {
     return await getSessionUser()
   } catch (e) {
+    // Next сообщает управляющими исключениями: «маршрут обязан быть
+    // динамическим», redirect, notFound. Широкий catch их съедает — и
+    // страница молча становится статической, начиная отдавать одну и ту же
+    // сессию всем. unstable_rethrow пропускает их дальше и оставляет нам
+    // только настоящие сбои.
+    unstable_rethrow(e)
     console.error("layout: сессию прочитать не удалось", e)
     return null
   }
