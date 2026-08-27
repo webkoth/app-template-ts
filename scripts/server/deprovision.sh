@@ -50,10 +50,26 @@ rm -rf "/var/www/${SLUG}"
 rm -f "/home/deploy/.ssh/${SLUG}_repo" "/home/deploy/.ssh/${SLUG}_repo.pub"
 rm -f "/home/deploy/.ssh/${SLUG}_actions" "/home/deploy/.ssh/${SLUG}_actions.pub"
 
-# Из общих файлов вычищаем только свои строки, чужие не трогаем.
-for f in /home/deploy/.ssh/authorized_keys /home/deploy/.ssh/config /home/deploy/.pgpass; do
-  [[ -f "$f" ]] || continue
-  sed -i "/${SLUG}[-_]/d" "$f"
-done
+# Из общих файлов вычищаем только свои строки. Шаблоны якорные и разные
+# для каждого файла — поиск подстроки здесь недопустим: слаг одного
+# приложения бывает префиксом другого, и «app» вычистил бы строки «app-two».
+# Цена ошибки — отозванный ключ деплоя и переставшие сниматься копии у
+# соседа, обнаруженные в тот единственный день, когда они понадобятся.
+
+# Ключ Actions: комментарий стоит в конце строки.
+if [[ -f /home/deploy/.ssh/authorized_keys ]]; then
+  sed -i "/ ${SLUG}-actions@server$/d" /home/deploy/.ssh/authorized_keys
+fi
+
+# Блок Host целиком, от заголовка до своей строки IdentityFile.
+if [[ -f /home/deploy/.ssh/config ]]; then
+  sed -i "/^Host github\.com-${SLUG}\$/,/^[[:space:]]*IdentityFile .*${SLUG}_repo\$/d" \
+    /home/deploy/.ssh/config
+fi
+
+# Строка .pgpass: поля разделены двоеточиями, якоримся на начало и на роль.
+if [[ -f /home/deploy/.pgpass ]]; then
+  sed -i "/^localhost:5432:${SLUG}_prod:${SLUG}_app:/d" /home/deploy/.pgpass
+fi
 
 echo "Снято: ${SLUG}. Резервные копии остались в /home/deploy/backups/${SLUG}/"

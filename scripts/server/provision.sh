@@ -15,21 +15,6 @@ BASE_DOMAIN="161.104.50.20.sslip.io"
 
 die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
-# Откат при сбое посередине. Без него упавший certbot (лимит сертификатов,
-# недоступный домен) оставлял бы базу, каталог с секретами, ключи и, может
-# быть, включённый vhost — а повторный запуск отказывал бы, потому что
-# каталог уже есть. Специалист оказывался заперт без описанной процедуры
-# уборки.
-#
-# Половина контура хуже его отсутствия — это и в предпроверках, и здесь.
-PROVISIONED=0
-cleanup() {
-  [[ "$PROVISIONED" -eq 1 ]] && return 0
-  echo "Откатываю незавершённый провижининг ${SLUG}…" >&2
-  /usr/local/bin/app-deprovision "$SLUG" --force >&2 || true
-}
-trap cleanup EXIT
-
 [[ -n "$SLUG" ]] || die "нужен слаг приложения: app-provision <слаг>"
 [[ "$SLUG" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "слаг: латиница в нижнем регистре, цифры и дефис, 2–31 символ"
 [[ $EUID -eq 0 ]] || die "запускать через sudo"
@@ -54,6 +39,26 @@ for p in $(seq "$PORT_FROM" "$PORT_TO"); do
   if ! ss -ltn "sport = :$p" | grep -q LISTEN; then PORT="$p"; break; fi
 done
 [[ -n "$PORT" ]] || die "свободных портов в диапазоне ${PORT_FROM}–${PORT_TO} нет"
+
+# --- Откат при сбое посередине ---
+#
+# Взводится ЗДЕСЬ, а не раньше: всё, что выше, — проверки, и ни одна из них
+# ничего не создала. Если поставить откат до них, отказ «каталог уже есть»
+# сам вызовет снятие — и попытка провизионировать занятый слаг снесёт
+# работающее приложение вместе с базой. Проверка занятости обязана
+# отказывать, а не удалять.
+#
+# Ниже начинается создание, и вот его половина хуже отсутствия: упавший
+# certbot (лимит сертификатов, недоступный домен) без отката оставил бы
+# базу, каталог с секретами и ключи, а повторный запуск отказал бы, потому
+# что каталог уже есть.
+PROVISIONED=0
+cleanup() {
+  [[ "$PROVISIONED" -eq 1 ]] && return 0
+  echo "Откатываю незавершённый провижининг ${SLUG}…" >&2
+  /usr/local/bin/app-deprovision "$SLUG" --force >&2 || true
+}
+trap cleanup EXIT
 
 DOMAIN="${SLUG}.${BASE_DOMAIN}"
 DB_PASS=$(openssl rand -hex 24)
@@ -103,8 +108,9 @@ chmod 600 /home/deploy/.ssh/config
 
 # --- Ключ 2: Actions → сервер ---
 # Приватную часть не печатаем: её забирает app-deploy-key по конвейеру.
+# Комментарий ключа — якорь, по которому его найдёт app-deprovision.
 sudo -u deploy ssh-keygen -q -t ed25519 -N "" \
-  -f "/home/deploy/.ssh/${SLUG}_actions" -C "${SLUG}-actions@github"
+  -f "/home/deploy/.ssh/${SLUG}_actions" -C "${SLUG}-actions@server"
 cat "/home/deploy/.ssh/${SLUG}_actions.pub" >> /home/deploy/.ssh/authorized_keys
 chown deploy:deploy /home/deploy/.ssh/authorized_keys
 chmod 600 /home/deploy/.ssh/authorized_keys
