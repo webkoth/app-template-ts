@@ -2928,7 +2928,7 @@ git commit -m "feat: образцовый раздел «Расходы»"
 ### Задача 15: Плашка окружения и сведения о сборке
 
 **Files:**
-- Create: `lib/build-info.ts`, `components/env-badge.tsx`
+- Create: `lib/build-info.ts`, `lib/build-info.test.ts`, `components/env-badge.tsx`
 
 `scripts/build-info.mjs` уже существует — он создан в задаче 9, потому что
 `prebuild` ссылается на него с самого начала и без него не собирается ничего.
@@ -2943,13 +2943,20 @@ export interface BuildInfo {
   builtAt: string | null
 }
 
+/** Куда `scripts/build-info.mjs` кладёт сведения перед сборкой. */
+export const BUILD_INFO_PATH = "var/build-info.json"
+
 /**
  * Сведения о сборке. Файла нет при `next dev` — это нормально, локально
  * показывать нечего.
+ *
+ * Путь параметром, чтобы тесты не трогали настоящий файл: тест, который
+ * подменяет и восстанавливает глобальное состояние, однажды столкнётся с
+ * параллельным прогоном или упадёт, не прибрав за собой.
  */
-export function readBuildInfo(): BuildInfo {
+export function readBuildInfo(path: string = BUILD_INFO_PATH): BuildInfo {
   try {
-    const raw = readFileSync("var/build-info.json", "utf8")
+    const raw = readFileSync(path, "utf8")
     const parsed = JSON.parse(raw) as Partial<BuildInfo>
     return {
       commit: parsed.commit ?? "unknown",
@@ -2961,7 +2968,67 @@ export function readBuildInfo(): BuildInfo {
 }
 ```
 
-- [ ] **Шаг 2: `components/env-badge.tsx`**
+- [ ] **Шаг 2: `lib/build-info.test.ts`**
+
+Четыре исхода — по одному на каждый способ, которым файла может не
+оказаться в пригодном виде. Файл берётся временный: настоящий пишет
+`prebuild`, и подменять его в тестах значит зависеть от порядка команд.
+
+```ts
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { readBuildInfo } from "./build-info"
+
+let dir: string
+const at = (name: string) => join(dir, name)
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "build-info-"))
+  writeFileSync(at("full.json"), JSON.stringify({ commit: "abc1234", builtAt: "2026-08-27T09:30:44.594Z" }))
+  writeFileSync(at("empty.json"), "{}")
+  writeFileSync(at("garbage.json"), "это не json {{{")
+})
+
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+describe("readBuildInfo", () => {
+  it("читает коммит и время сборки", () => {
+    expect(readBuildInfo(at("full.json"))).toEqual({
+      commit: "abc1234",
+      builtAt: "2026-08-27T09:30:44.594Z",
+    })
+  })
+
+  // Локально файла нет никогда: его пишет prebuild, а next dev не собирает.
+  // Падение здесь уронило бы главную страницу на машине разработчика.
+  it("без файла отдаёт заглушку, а не падает", () => {
+    expect(readBuildInfo(at("нет-такого.json"))).toEqual({
+      commit: "dev",
+      builtAt: null,
+    })
+  })
+
+  it("на битом файле отдаёт ту же заглушку", () => {
+    expect(readBuildInfo(at("garbage.json"))).toEqual({
+      commit: "dev",
+      builtAt: null,
+    })
+  })
+
+  // Файл есть и разобрался, но полей нет — это не «локально», а «сборка
+  // была, а сведения потерялись». Отсюда unknown, а не dev.
+  it("на пустом объекте отличает потерянные сведения от их отсутствия", () => {
+    expect(readBuildInfo(at("empty.json"))).toEqual({
+      commit: "unknown",
+      builtAt: null,
+    })
+  })
+})
+```
+
+- [ ] **Шаг 3: `components/env-badge.tsx`**
 
 ```tsx
 import { env } from "@/lib/env"
@@ -3005,15 +3072,15 @@ export function EnvBadge({ url }: { url: string }) {
 }
 ```
 
-- [ ] **Шаг 3: Проверка**
+- [ ] **Шаг 4: Проверка**
 
 Run: `node scripts/build-info.mjs && cat var/build-info.json`
 Expected: файл создан, в нём короткий SHA и время.
 
-- [ ] **Шаг 4: Коммит**
+- [ ] **Шаг 5: Коммит**
 
 ```bash
-git add lib/build-info.ts components/env-badge.tsx
+git add lib/build-info.ts lib/build-info.test.ts components/env-badge.tsx
 git commit -m "feat: плашка окружения и сведения о сборке"
 ```
 
