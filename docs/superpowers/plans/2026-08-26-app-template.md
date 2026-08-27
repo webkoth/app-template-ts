@@ -1083,7 +1083,7 @@ import type { Role } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import { env } from "@/lib/env"
 import { AUTH_COOKIE, verifySessionToken } from "@/lib/auth/token"
-import { ROLES } from "@/lib/domain/roles"
+import { ROLES, type RoleName } from "@/lib/domain/roles"
 
 export interface SessionUser {
   id: string
@@ -1094,7 +1094,11 @@ export interface SessionUser {
 
 // Ранг ролей — порядок в ROLES. Сравнение по индексу, а не по строке:
 // «больше прав» иначе пришлось бы выражать заново в каждой проверке.
-const RANK: readonly string[] = ROLES
+//
+// Аннотации типа здесь намеренно нет: выведенный литеральный тип заставляет
+// компилятор ругаться, если в схему добавят роль, а в ROLES забудут. С
+// аннотацией readonly string[] эта проверка гаснет.
+const RANK = ROLES
 
 /**
  * Пользователь текущей сессии или null. cache() держит один запрос к базе
@@ -1132,9 +1136,24 @@ export async function requireUser(): Promise<SessionUser> {
   return user
 }
 
-export async function requireRole(min: Role): Promise<SessionUser> {
+export async function requireRole(min: RoleName): Promise<SessionUser> {
   const user = await requireUser()
-  if (RANK.indexOf(user.role) < RANK.indexOf(min)) redirect("/")
+  const need = RANK.indexOf(min)
+  const has = RANK.indexOf(user.role)
+
+  // Неизвестная роль — отказ, а не пропуск. Без этой проверки indexOf вернул
+  // бы -1, и условие «has < -1» оказалось бы ложным для любой существующей
+  // роли: разграничение пустило бы каждого вместо того, чтобы не пустить
+  // никого. Ошибка настройки обязана закрывать доступ, а не открывать.
+  if (need < 0 || has < 0 || has < need) {
+    // В журнал аудита не пишем — там мутации данных, а это отказ. Но в
+    // серверный лог попасть обязано: иначе о попытках обойти права не
+    // узнает никто, а посмотреть их можно только командой /logs.
+    console.warn(
+      `доступ отклонён: ${user.login} (${user.role}) требовалось ${min}`
+    )
+    redirect("/")
+  }
   return user
 }
 ```
@@ -1196,8 +1215,15 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Всё, кроме служебного (_next) и файлов со статикой (имена с точкой).
-  matcher: ["/((?!_next|.*\\..*).*)"],
+  // Всё, кроме служебного (_next) и статики с известным расширением.
+  //
+  // Расширения перечислены явно, а не «любой путь с точкой». Общее правило
+  // выводило бы из-под гейта каждый маршрут, где точка попала в сегмент —
+  // дробный идентификатор, версия, слаг с точкой, — и такой маршрут остался
+  // бы защищён только тем, что страница не забыла позвать requireUser.
+  matcher: [
+    "/((?!_next|.*\\.(?:ico|png|jpg|jpeg|gif|svg|webp|css|js|map|txt|woff2?)$).*)",
+  ],
 }
 ```
 
@@ -1642,6 +1668,12 @@ git commit -m "feat: вход по логину с ограничением по
 
 `lib/domain/roles.ts` уже существует — он создан в задаче 8, потому что
 ранг прав в `lib/auth/session.ts` берётся оттуда же.
+
+**Каждая страница и каждое действие здесь начинаются с `requireRole("admin")`.**
+Гейт `proxy.ts` проверяет только подпись куки: отключённый пользователь и
+пользователь с недостаточной ролью его проходят. Забытый вызов означает
+открытый экран, и заметить это снаружи нечем — кроме e2e из задачи 18,
+который обходит все маршруты навигации без прав.
 
 - [ ] **Шаг 1: `app/users/actions.ts`**
 
@@ -2982,6 +3014,34 @@ test("после серии неудач вход временно закрыв�
   await expect(page.getByRole("alert")).toHaveText(/Слишком много попыток/)
 })
 
+// Забыть requireUser на новой странице легко, а заметить нечем: экран
+// просто откроется тому, кому не должен. Этот тест обходит все маршруты
+// навигации и ловит пропущенную проверку на любом из них.
+const GUARDED = [
+  { path: "/", min: "viewer" },
+  { path: "/expenses", min: "viewer" },
+  { path: "/users", min: "admin" },
+  { path: "/audit", min: "admin" },
+] as const
+
+test("без сессии ни один защищённый маршрут не открывается", async ({
+  page,
+}) => {
+  for (const route of GUARDED) {
+    await page.goto(route.path)
+    await expect(page, `маршрут ${route.path} без сессии`).toHaveURL(/\/login/)
+  }
+})
+
+test("viewer не открывает то, что требует admin", async ({ page }) => {
+  const user = await makeUser("viewer")
+  await signIn(page, user.login, user.password)
+  for (const route of GUARDED.filter((r) => r.min === "admin")) {
+    await page.goto(route.path)
+    await expect(page, `маршрут ${route.path} для viewer`).toHaveURL("/")
+  }
+})
+
 test("не-admin не открывает журнал и пользователей", async ({ page }) => {
   const user = await makeUser("editor")
   await page.goto("/login")
@@ -3237,6 +3297,11 @@ git commit -m "test: e2e-смоук входа, прав и образцовой
 - Роли по рангу: `viewer` < `editor` < `admin`.
 - Каждая страница и каждый server action проверяют роль через
   `requireUser` / `requireRole` из `lib/auth/session.ts`. Ad-hoc проверок нет.
+- `requireRole` при нехватке прав делает `redirect`, а не возвращает ошибку
+  формы, — и в server action тоже. Это осознанно: действие, до которого
+  дошли без прав, означает, что интерфейс обошли, и правильный ответ —
+  вернуть человека туда, куда ему можно, а не объяснять отказ. Отказ при
+  этом попадает в серверный лог и виден через `/logs`.
 - Секреты, пароли и токены никогда не попадают в логи, тексты ошибок,
   e2e-фикстуры и сиды. Сиды — только синтетика.
 - Демо-данные создаются только при `APP_ENV=local`. На боевом контуре
