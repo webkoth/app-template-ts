@@ -1244,7 +1244,7 @@ git commit -m "feat: сессия, журнал аудита и гейт неа�
 ### Задача 9: Оболочка приложения
 
 **Files:**
-- Create: `scripts/build-info.mjs`, `app/layout.tsx`, `app/error.tsx`, `app/not-found.tsx`, `components/page-main.tsx`, `components/site-nav.tsx`, `components/theme-provider.tsx`, `app/login/actions.ts`
+- Create: `scripts/build-info.mjs`, `app/layout.tsx`, `app/error.tsx`, `app/global-error.tsx`, `app/not-found.tsx`, `components/page-main.tsx`, `components/site-nav.tsx`, `components/theme-provider.tsx`, `app/login/actions.ts`
 
 `app/login/actions.ts` заводится здесь с одним экшеном `logout`: его
 импортирует `components/site-nav.tsx`, и без него не собирается ничего.
@@ -1474,7 +1474,52 @@ export default function Error({
 
 В этой версии Next используется `unstable_retry`, а не `reset`. Если сборка ругается на имя пропа — свериться с `node_modules/next/dist/docs/`, а не подставлять `reset` по памяти.
 
-- [ ] **Шаг 7: `app/not-found.tsx`**
+- [ ] **Шаг 7: `app/global-error.tsx`**
+
+`app/error.tsx` ловит сбои **внутри** лейаута. Сбой самого `RootLayout`
+происходит выше этой границы, и его не поймает ничто — Next покажет свой
+дефолтный экран с англоязычным стектрейсом. Для приложения, которое
+развивают доменные специалисты, это худший из возможных исходов.
+
+Этот файл заменяет корневой лейаут целиком, поэтому обязан сам отдавать
+`<html>` и `<body>`.
+
+```tsx
+"use client"
+
+// Последний рубеж: сбой самого корневого лейаута. app/error.tsx сюда не
+// достаёт — он оборачивает содержимое лейаута, а не сам лейаут. Без этого
+// файла человек увидел бы служебный экран Next со стектрейсом.
+//
+// Заменяет корневой лейаут целиком, поэтому html и body — свои. Токенов
+// темы здесь нет намеренно: если сломался лейаут, стили могли не доехать,
+// и страница обязана остаться читаемой без них.
+export default function GlobalError({
+  error,
+}: {
+  error: Error & { digest?: string }
+}) {
+  return (
+    <html lang="ru">
+      <body style={{ fontFamily: "system-ui, sans-serif", padding: "2rem" }}>
+        <h1 style={{ fontSize: "1.25rem", fontWeight: 500 }}>
+          Приложение не запустилось
+        </h1>
+        <p style={{ marginTop: "0.5rem" }}>
+          Сбой произошёл до того, как страница начала отрисовываться. Чаще
+          всего это недоступная база данных или неверные переменные окружения.
+        </p>
+        <p style={{ marginTop: "0.5rem" }}>
+          Покажи специалисту этот код: {error.digest ?? "без кода"}. Подробности
+          в журнале сервера — команда /logs.
+        </p>
+      </body>
+    </html>
+  )
+}
+```
+
+- [ ] **Шаг 8: `app/not-found.tsx`**
 
 ```tsx
 import Link from "next/link"
@@ -1492,15 +1537,15 @@ export default function NotFound() {
 }
 ```
 
-- [ ] **Шаг 8: Проверка**
+- [ ] **Шаг 9: Проверка**
 
 Run: `npm run typecheck && npm run lint`
 Expected: PASS
 
-- [ ] **Шаг 9: Коммит**
+- [ ] **Шаг 10: Коммит**
 
 ```bash
-git add scripts/build-info.mjs app/layout.tsx app/error.tsx app/not-found.tsx components/page-main.tsx components/site-nav.tsx components/theme-provider.tsx
+git add scripts/build-info.mjs app/layout.tsx app/error.tsx app/global-error.tsx app/not-found.tsx components/page-main.tsx components/site-nav.tsx components/theme-provider.tsx
 git commit -m "feat: оболочка приложения — лейаут, навигация, тема, экраны ошибок"
 ```
 
