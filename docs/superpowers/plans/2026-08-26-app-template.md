@@ -1058,9 +1058,22 @@ git commit -m "feat: пароли, токен сессии, кука и огра
 ### Задача 8: Сессия, аудит, гейт
 
 **Files:**
-- Create: `lib/auth/session.ts`, `lib/auth/audit.ts`, `proxy.ts`
+- Create: `lib/domain/roles.ts`, `lib/auth/session.ts`, `lib/auth/audit.ts`, `proxy.ts`
 
-- [ ] **Шаг 1: `lib/auth/session.ts`**
+- [ ] **Шаг 1: `lib/domain/roles.ts`**
+
+Список ролей иначе повторился бы в четырёх местах: схеме Prisma, ранге прав
+здесь, схемах Zod и двух формах. Схему Prisma синхронизировать нечем — она
+на своём языке; остальное берёт значения отсюда.
+
+```ts
+/** Роли по возрастанию прав. Порядок значим: по нему сравниваются права. */
+export const ROLES = ["viewer", "editor", "admin"] as const
+
+export type RoleName = (typeof ROLES)[number]
+```
+
+- [ ] **Шаг 2: `lib/auth/session.ts`**
 
 ```ts
 import { cache } from "react"
@@ -1070,6 +1083,7 @@ import type { Role } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import { env } from "@/lib/env"
 import { AUTH_COOKIE, verifySessionToken } from "@/lib/auth/token"
+import { ROLES } from "@/lib/domain/roles"
 
 export interface SessionUser {
   id: string
@@ -1078,9 +1092,9 @@ export interface SessionUser {
   role: Role
 }
 
-// Ранг ролей. Сравнение по индексу, а не по строке: «больше прав»
-// иначе пришлось бы писать заново в каждом месте проверки.
-const RANK: Role[] = ["viewer", "editor", "admin"]
+// Ранг ролей — порядок в ROLES. Сравнение по индексу, а не по строке:
+// «больше прав» иначе пришлось бы выражать заново в каждой проверке.
+const RANK: readonly string[] = ROLES
 
 /**
  * Пользователь текущей сессии или null. cache() держит один запрос к базе
@@ -1129,7 +1143,7 @@ export async function requireRole(min: Role): Promise<SessionUser> {
 `SessionClaims` — это `{ login: string; rescue: boolean; issuedAt: number }`,
 где `issuedAt` в миллисекундах. Полей `sub` и `iat` там нет.
 
-- [ ] **Шаг 2: `lib/auth/audit.ts`**
+- [ ] **Шаг 3: `lib/auth/audit.ts`**
 
 ```ts
 import { prisma } from "@/lib/db"
@@ -1158,7 +1172,7 @@ export async function writeAudit(
 }
 ```
 
-- [ ] **Шаг 3: `proxy.ts`**
+- [ ] **Шаг 4: `proxy.ts`**
 
 ```ts
 import { NextResponse, type NextRequest } from "next/server"
@@ -1187,15 +1201,15 @@ export const config = {
 }
 ```
 
-- [ ] **Шаг 4: Проверка**
+- [ ] **Шаг 5: Проверка**
 
 Run: `npm run typecheck && npm run lint`
 Expected: PASS
 
-- [ ] **Шаг 5: Коммит**
+- [ ] **Шаг 6: Коммит**
 
 ```bash
-git add lib/auth/session.ts lib/auth/audit.ts proxy.ts
+git add lib/domain/roles.ts lib/auth/session.ts lib/auth/audit.ts proxy.ts
 git commit -m "feat: сессия, журнал аудита и гейт неавторизованных"
 ```
 
@@ -1624,22 +1638,12 @@ git commit -m "feat: вход по логину с ограничением по
 ### Задача 11: Учётные записи и роли
 
 **Files:**
-- Create: `lib/domain/roles.ts`, `app/users/page.tsx`, `app/users/actions.ts`, `app/users/user-form.tsx`, `app/users/role-cell.tsx`, `app/users/status-cell.tsx`
+- Create: `app/users/page.tsx`, `app/users/actions.ts`, `app/users/user-form.tsx`, `app/users/role-cell.tsx`, `app/users/status-cell.tsx`
 
-- [ ] **Шаг 1: `lib/domain/roles.ts`**
+`lib/domain/roles.ts` уже существует — он создан в задаче 8, потому что
+ранг прав в `lib/auth/session.ts` берётся оттуда же.
 
-Список ролей повторялся бы в четырёх местах: схеме Prisma, ранге в
-`lib/auth/session.ts`, схемах Zod и двух формах. Схему Prisma синхронизировать
-нечем — она на своём языке; остальное берёт значения отсюда.
-
-```ts
-/** Роли по возрастанию прав. Порядок значим: по нему сравниваются права. */
-export const ROLES = ["viewer", "editor", "admin"] as const
-
-export type RoleName = (typeof ROLES)[number]
-```
-
-- [ ] **Шаг 2: `app/users/actions.ts`**
+- [ ] **Шаг 1: `app/users/actions.ts`**
 
 ```ts
 "use server"
@@ -1777,7 +1781,7 @@ export async function changeStatus(
 
 Проверка «нельзя разжаловать себя» — не украшение: единственный администратор, снявший себе права, запирает раздел навсегда, и починить это можно только через `psql`.
 
-- [ ] **Шаг 3: `app/users/user-form.tsx`**
+- [ ] **Шаг 2: `app/users/user-form.tsx`**
 
 ```tsx
 "use client"
@@ -1852,7 +1856,7 @@ export function UserForm() {
 }
 ```
 
-- [ ] **Шаг 4: `app/users/role-cell.tsx`**
+- [ ] **Шаг 3: `app/users/role-cell.tsx`**
 
 Экран, который показывает роль, но не даёт её изменить, оставил бы
 `changeRole` мёртвым кодом — а мёртвый код в шаблоне через месяц выглядит
@@ -1907,7 +1911,7 @@ export function RoleCell({ id, role }: { id: string; role: string }) {
 }
 ```
 
-- [ ] **Шаг 5: `app/users/status-cell.tsx`**
+- [ ] **Шаг 4: `app/users/status-cell.tsx`**
 
 Без этого экрана `status` и `sessionsValidFrom` в схеме остаются
 недостижимыми: бейдж их показывает, а выставить нечем. Отключить
@@ -1948,7 +1952,7 @@ export function StatusCell({ id, status }: { id: string; status: string }) {
 }
 ```
 
-- [ ] **Шаг 6: `app/users/page.tsx`**
+- [ ] **Шаг 5: `app/users/page.tsx`**
 
 ```tsx
 import { prisma } from "@/lib/db"
@@ -2010,15 +2014,15 @@ export default async function UsersPage() {
 }
 ```
 
-- [ ] **Шаг 7: Проверка**
+- [ ] **Шаг 6: Проверка**
 
 Run: `npm run typecheck && npm run lint`
 Expected: PASS
 
-- [ ] **Шаг 8: Коммит**
+- [ ] **Шаг 7: Коммит**
 
 ```bash
-git add lib/domain/roles.ts app/users
+git add app/users
 git commit -m "feat: раздел учётных записей и ролей"
 ```
 
