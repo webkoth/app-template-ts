@@ -21,7 +21,13 @@ export function RoleCell({ id, role }: { id: string; role: string }) {
   return (
     <form action={action} className="flex items-center gap-2">
       <input type="hidden" name="id" value={id} />
-      <Select name="role" defaultValue={role}>
+      {/*
+        key привязан к значению: после смены роли revalidatePath
+        перерисовывает страницу, но строка таблицы не размонтируется —
+        тот же Select получает изменившийся defaultValue, и Base UI
+        предупреждает о смене значения у неконтролируемого контрола.
+      */}
+      <Select key={role} name="role" defaultValue={role}>
         <SelectTrigger className="w-32">
           <SelectValue />
         </SelectTrigger>
