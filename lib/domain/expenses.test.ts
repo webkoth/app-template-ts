@@ -9,10 +9,31 @@ const rows = [
 
 describe("totalByCategory", () => {
   it("складывает копейки внутри категории", () => {
-    expect(totalByCategory(rows)).toEqual([
-      { category: "Оборудование", amountMinor: 40000, share: 0.76 },
-      { category: "Софт", amountMinor: 12550, share: 0.24 },
+    const result = totalByCategory(rows)
+    expect(result.map((r) => [r.category, r.amountMinor])).toEqual([
+      ["Оборудование", 40000],
+      ["Софт", 12550],
     ])
+    expect(result[0].share).toBeCloseTo(40000 / 52550, 10)
+    expect(result[1].share).toBeCloseTo(12550 / 52550, 10)
+  })
+
+  // Домен округления не делает, поэтому доли складываются в единицу точно.
+  // Если округление однажды переедет сюда, этот тест упадёт — и правильно:
+  // на восьми категориях округлённые доли дают 104%.
+  it("доли складываются в единицу", () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({
+      amountMinor: 100,
+      category: `К${i}`,
+    }))
+    const sum = totalByCategory(many).reduce((acc, r) => acc + r.share, 0)
+    expect(sum).toBeCloseTo(1, 10)
+  })
+
+  it("на одной записи отдаёт долю единицей", () => {
+    expect(
+      totalByCategory([{ amountMinor: 12345, category: "Софт" }])[0].share
+    ).toBe(1)
   })
 
   it("сортирует по убыванию суммы, а не по алфавиту", () => {
