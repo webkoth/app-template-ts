@@ -1,4 +1,4 @@
-# app-template
+# app-template-ts
 
 Стартовое приложение: стек, правила для ИИ-агентов и боевой контур из
 коробки. Из него делается новое внутреннее приложение.
@@ -18,7 +18,7 @@ Actions при merge в `main`.
 ### Шаг 2. Специалист клонирует шаблон
 
 ```bash
-git clone https://github.com/webkoth/app-template <имя-приложения>
+git clone https://github.com/webkoth/app-template-ts <имя-приложения>
 cd <имя-приложения>
 ```
 
@@ -33,7 +33,7 @@ cd <имя-приложения>
 **Codex, Claude Desktop и любой другой агент** — вставь этот промпт:
 
 ```text
-Это свежая установка из шаблона app-template. Прочитай README.md,
+Это свежая установка из шаблона app-template-ts. Прочитай README.md,
 CHECKLIST.md и AGENTS.md, затем выполни docs/commands/onboarding.md шаг за
 шагом, разговаривая со мной по-русски.
 
