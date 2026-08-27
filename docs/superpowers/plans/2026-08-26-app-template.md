@@ -2036,6 +2036,13 @@ export async function changeStatus(
       // с уже выданной кукой продолжал бы работать до её истечения — то
       // есть отключение выглядело бы сделанным, ничего не сделав.
       // sessionsValidFrom проверяет getSessionUser при каждом запросе.
+      //
+      // При возврате доступа отметка НЕ снимается, и undefined здесь
+      // означает «не трогать», а не «очистить». Это осознанно: сессии,
+      // отозванные при отключении, обязаны остаться мёртвыми — иначе
+      // старая кука ожила бы вместе с учётной записью, и отключение
+      // переставало бы что-либо гарантировать задним числом. Человек
+      // входит заново, это одно действие.
       sessionsValidFrom: disabling ? new Date() : undefined,
     },
   })
@@ -2167,7 +2174,13 @@ export function RoleCell({ id, role }: { id: string; role: string }) {
   return (
     <form action={action} className="flex items-center gap-2">
       <input type="hidden" name="id" value={id} />
-      <Select name="role" defaultValue={role}>
+      {/*
+        key привязан к значению: после смены роли revalidatePath
+        перерисовывает страницу, но строка таблицы не размонтируется —
+        тот же Select получает изменившийся defaultValue, и Base UI
+        предупреждает о смене значения у неконтролируемого контрола.
+      */}
+      <Select key={role} name="role" defaultValue={role}>
         <SelectTrigger className="w-32">
           <SelectValue />
         </SelectTrigger>
@@ -2678,7 +2691,11 @@ export function ExpenseForm({ today }: { today: string }) {
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="category">Категория</Label>
-        <Select name="category" defaultValue={CATEGORIES[0]}>
+        <Select
+          key={state?.values?.category || CATEGORIES[0]}
+          name="category"
+          defaultValue={state?.values?.category || CATEGORIES[0]}
+        >
           <SelectTrigger id="category" className="w-48">
             <SelectValue />
           </SelectTrigger>
@@ -3554,7 +3571,9 @@ git commit -m "test: e2e-смоук входа, прав и образцовой
   кроме паролей. React сбрасывает неконтролируемые поля после server action,
   и без этого одна опечатка заставляет набирать форму заново. Полю нужен
   `key`, привязанный к значению: `defaultValue` применяется только при
-  монтировании.
+  монтировании. Это касается и `Select`, и не только форм: строка таблицы
+  после `revalidatePath` не размонтируется, и контрол в ней получает новое
+  значение по умолчанию, не обновляя показанное.
 - Каждая мутация данных пишется в журнал аудита через
   `writeAudit` из `lib/auth/audit.ts`.
 
