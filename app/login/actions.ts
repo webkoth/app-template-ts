@@ -1,13 +1,130 @@
 "use server"
 
+import { headers } from "next/headers"
 import { redirect } from "next/navigation"
-import { clearSessionCookie } from "@/lib/auth/cookie"
+import { z } from "zod"
+import { prisma } from "@/lib/db"
+import type { FormState } from "@/lib/form"
+import { verifyPassword, hashPassword } from "@/lib/auth/password"
+import { setSessionCookie, clearSessionCookie } from "@/lib/auth/cookie"
+import { BY_ADDRESS, BY_LOGIN, createLimiter } from "@/lib/auth/rate-limit"
+import { writeAudit } from "@/lib/auth/audit"
+import { env } from "@/lib/env"
 
-// Временный минимум для задачи 9: site-nav.tsx уже импортирует logout.
-// Полный файл — с login, ограничением попыток и bootstrap владельца —
-// появится в задаче 10 и заменит этот собой; сигнатура logout совпадает
-// с тем, что будет там, поэтому замена не требует правок в site-nav.tsx.
+const schema = z.object({
+  login: z.string().trim().min(1, "Укажи логин"),
+  password: z.string().min(1, "Укажи пароль"),
+})
+
+// Два счётчика, а не один. По логину строго — не дать подобрать пароль
+// конкретному человеку. По адресу мягко — за одним адресом стоит NAT, и
+// жёсткий порог оставил бы без входа весь офис из-за чужих опечаток.
+const byLogin = createLimiter(BY_LOGIN)
+const byAddress = createLimiter(BY_ADDRESS)
+
+// Один текст на «нет такого логина» и «неверный пароль». Разные тексты
+// подсказывают подбирающему, какие логины существуют.
+const REFUSED = "Неверный логин или пароль"
+
+// Отказ занимает не меньше этого времени. Без выравнивания время ответа
+// само выдаёт, существует ли логин: на существующем считается scrypt
+// (десятки миллисекунд), на несуществующем происходит ранний выход.
+const REJECT_DELAY_MS = 400
+
+function minutes(ms: number): number {
+  return Math.max(1, Math.ceil(ms / 60_000))
+}
+
+/** Отказ с выровненным временем ответа. */
+async function refuse(started: number, message: string): Promise<FormState> {
+  const spent = Date.now() - started
+  if (spent < REJECT_DELAY_MS) {
+    await new Promise((done) => setTimeout(done, REJECT_DELAY_MS - spent))
+  }
+  return { error: message }
+}
+
+/** Адрес клиента из заголовка, который проставляет nginx. */
+async function clientAddress(): Promise<string> {
+  const forwarded = (await headers()).get("x-forwarded-for")
+  return forwarded?.split(",")[0]?.trim() || "unknown"
+}
+
+export async function login(
+  _prev: FormState,
+  formData: FormData
+): Promise<FormState> {
+  const started = Date.now()
+  const parsed = schema.safeParse({
+    login: formData.get("login"),
+    password: formData.get("password"),
+  })
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0].message }
+  }
+
+  const login = parsed.data.login.toLowerCase()
+  const address = await clientAddress()
+
+  const wait = Math.max(
+    byLogin.retryAfter(login),
+    byAddress.retryAfter(address)
+  )
+  if (wait > 0) {
+    return refuse(
+      started,
+      `Слишком много попыток. Попробуй через ${minutes(wait)} мин.`
+    )
+  }
+
+  await bootstrapOwnerIfEmpty()
+
+  const user = await prisma.user.findUnique({ where: { login } })
+  if (
+    !user ||
+    user.status !== "active" ||
+    !user.passwordHash ||
+    !verifyPassword(parsed.data.password, user.passwordHash)
+  ) {
+    byLogin.fail(login)
+    byAddress.fail(address)
+    return refuse(started, REFUSED)
+  }
+
+  byLogin.reset(login)
+  byAddress.reset(address)
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { lastLoginAt: new Date() },
+  })
+  // setSessionCookie сама собирает и подписывает токен: место, где решается
+  // срок жизни и флаги куки, в проекте ровно одно.
+  await setSessionCookie(user.login, env.APP_AUTH_SECRET)
+  await writeAudit(user.login, "login", "User", user.id)
+  redirect("/")
+}
+
 export async function logout(): Promise<void> {
   await clearSessionCookie()
   redirect("/login")
+}
+
+/**
+ * Ленивый bootstrap владельца: работает только при пустой таблице.
+ * Так первый вход возможен без ручного захода в базу, а на живом
+ * контуре с людьми переменные уже ничего не делают.
+ */
+async function bootstrapOwnerIfEmpty(): Promise<void> {
+  const { APP_BOOTSTRAP_LOGIN, APP_BOOTSTRAP_PASSWORD, APP_BOOTSTRAP_NAME } =
+    env
+  if (!APP_BOOTSTRAP_LOGIN || !APP_BOOTSTRAP_PASSWORD) return
+  if ((await prisma.user.count()) > 0) return
+  await prisma.user.create({
+    data: {
+      login: APP_BOOTSTRAP_LOGIN.toLowerCase(),
+      name: APP_BOOTSTRAP_NAME ?? "Владелец",
+      role: "admin",
+      passwordHash: hashPassword(APP_BOOTSTRAP_PASSWORD),
+    },
+  })
 }
