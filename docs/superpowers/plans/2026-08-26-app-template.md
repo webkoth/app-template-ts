@@ -2640,6 +2640,10 @@ export async function createExpense(
     category: String(formData.get("category") ?? ""),
     amount: String(formData.get("amount") ?? ""),
   }
+  // Схема читает из formData, а не из values: values уже прогнаны через
+  // String(), и на этом теряется возможность отличить строку от файла или
+  // отсутствующего поля. Упрощать до safeParse(values) не надо — проверка
+  // типов ослабнет незаметно.
   const parsed = schema.safeParse({
     date: formData.get("date"),
     title: formData.get("title"),
@@ -2657,7 +2661,13 @@ export async function createExpense(
   // «2026-02-31» проходит проверку формата, но движок молча переносит её
   // на 3 марта. parseDateInputValue такую сверку делает.
   const date = parseDateInputValue(parsed.data.date)
-  if (date === null) return { error: "Дата не похожа на дату", values }
+  if (date === null) {
+    // Введённое эхом в тексте ошибки, а не только в values: поле
+    // type="date" не умеет показать невалидную строку — браузер отдаёт
+    // пустое значение. Без эха человек видит пустое поле и сообщение,
+    // которому нечего пояснять.
+    return { error: `Дата «${values.date}» не похожа на дату`, values }
+  }
 
   const amountMinor = parseMoneyToMinor(parsed.data.amount)
   if (amountMinor === null) return { error: "Сумма не похожа на число", values }
@@ -3638,7 +3648,9 @@ git commit -m "test: e2e-смоук входа, прав и образцовой
   происходит. Наружу должны выходить только настоящие сбои.
 - После успешной мутации — `revalidatePath(...)`.
 - Вместе с ошибкой форма получает обратно введённое (`values` в `FormState`),
-  кроме паролей. React сбрасывает неконтролируемые поля после server action,
+  кроме паролей. Если поле физически не может показать неверное значение
+  (так устроен `type="date"`), введённое эхом идёт в текст ошибки: иначе
+  человек видит пустое поле и сообщение, которому нечего пояснять. React сбрасывает неконтролируемые поля после server action,
   и без этого одна опечатка заставляет набирать форму заново. Полю нужен
   `key`, привязанный к значению: `defaultValue` применяется только при
   монтировании. Это касается и `Select`, и не только форм: строка таблицы
