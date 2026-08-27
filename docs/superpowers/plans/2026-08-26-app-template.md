@@ -1244,9 +1244,40 @@ git commit -m "feat: сессия, журнал аудита и гейт неа�
 ### Задача 9: Оболочка приложения
 
 **Files:**
-- Create: `app/layout.tsx`, `app/error.tsx`, `app/not-found.tsx`, `components/page-main.tsx`, `components/site-nav.tsx`, `components/theme-provider.tsx`
+- Create: `scripts/build-info.mjs`, `app/layout.tsx`, `app/error.tsx`, `app/not-found.tsx`, `components/page-main.tsx`, `components/site-nav.tsx`, `components/theme-provider.tsx`
 
-- [ ] **Шаг 1: `components/page-main.tsx`**
+- [ ] **Шаг 1: `scripts/build-info.mjs`**
+
+```js
+import { execSync } from "node:child_process"
+import { mkdirSync, writeFileSync } from "node:fs"
+
+// Запускается в prebuild. Пишет то, что известно только в момент сборки:
+// какой коммит собран и когда. В рантайме к git не обращаемся — на сервере
+// сборка и запуск разнесены, и git там может быть недоступен процессу.
+
+function shortSha() {
+  try {
+    return execSync("git rev-parse --short HEAD", { encoding: "utf8" }).trim()
+  } catch {
+    return "unknown"
+  }
+}
+
+mkdirSync("var", { recursive: true })
+writeFileSync(
+  "var/build-info.json",
+  JSON.stringify({ commit: shortSha(), builtAt: new Date().toISOString() }, null, 2)
+)
+console.log("build-info: записан var/build-info.json")
+```
+
+Скрипт создаётся здесь, а не в задаче 15, где он понадобится по смыслу:
+`prebuild` в `package.json` ссылается на него с задачи 1, и до его появления
+`npm run build` падает с `MODULE_NOT_FOUND`. Сборка нужна раньше — начиная
+с этой задачи в приложении появляются страницы.
+
+- [ ] **Шаг 2: `components/page-main.tsx`**
 
 ```tsx
 import { cn } from "@/lib/utils"
@@ -1271,7 +1302,7 @@ export function PageMain({
 }
 ```
 
-- [ ] **Шаг 2: `components/theme-provider.tsx`**
+- [ ] **Шаг 3: `components/theme-provider.tsx`**
 
 ```tsx
 "use client"
@@ -1287,7 +1318,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 }
 ```
 
-- [ ] **Шаг 3: `components/site-nav.tsx`**
+- [ ] **Шаг 4: `components/site-nav.tsx`**
 
 ```tsx
 import Link from "next/link"
@@ -1340,7 +1371,7 @@ export function SiteNav({ user }: { user: SessionUser }) {
 }
 ```
 
-- [ ] **Шаг 4: `app/layout.tsx`**
+- [ ] **Шаг 5: `app/layout.tsx`**
 
 ```tsx
 import type { Metadata } from "next"
@@ -1373,7 +1404,7 @@ export default async function RootLayout({
 }
 ```
 
-- [ ] **Шаг 5: `app/error.tsx`**
+- [ ] **Шаг 6: `app/error.tsx`**
 
 ```tsx
 "use client"
@@ -1407,7 +1438,7 @@ export default function Error({
 
 В этой версии Next используется `unstable_retry`, а не `reset`. Если сборка ругается на имя пропа — свериться с `node_modules/next/dist/docs/`, а не подставлять `reset` по памяти.
 
-- [ ] **Шаг 6: `app/not-found.tsx`**
+- [ ] **Шаг 7: `app/not-found.tsx`**
 
 ```tsx
 import Link from "next/link"
@@ -1425,15 +1456,15 @@ export default function NotFound() {
 }
 ```
 
-- [ ] **Шаг 7: Проверка**
+- [ ] **Шаг 8: Проверка**
 
 Run: `npm run typecheck && npm run lint`
 Expected: PASS
 
-- [ ] **Шаг 8: Коммит**
+- [ ] **Шаг 9: Коммит**
 
 ```bash
-git add app/layout.tsx app/error.tsx app/not-found.tsx components/page-main.tsx components/site-nav.tsx components/theme-provider.tsx
+git add scripts/build-info.mjs app/layout.tsx app/error.tsx app/not-found.tsx components/page-main.tsx components/site-nav.tsx components/theme-provider.tsx
 git commit -m "feat: оболочка приложения — лейаут, навигация, тема, экраны ошибок"
 ```
 
@@ -2553,35 +2584,12 @@ git commit -m "feat: образцовый раздел «Расходы»"
 ### Задача 15: Плашка окружения и сведения о сборке
 
 **Files:**
-- Create: `scripts/build-info.mjs`, `lib/build-info.ts`, `components/env-badge.tsx`
+- Create: `lib/build-info.ts`, `components/env-badge.tsx`
 
-- [ ] **Шаг 1: `scripts/build-info.mjs`**
+`scripts/build-info.mjs` уже существует — он создан в задаче 9, потому что
+`prebuild` ссылается на него с самого начала и без него не собирается ничего.
 
-```js
-import { execSync } from "node:child_process"
-import { mkdirSync, writeFileSync } from "node:fs"
-
-// Запускается в prebuild. Пишет то, что известно только в момент сборки:
-// какой коммит собран и когда. В рантайме к git не обращаемся — на сервере
-// сборка и запуск разнесены, и git там может быть недоступен процессу.
-
-function shortSha() {
-  try {
-    return execSync("git rev-parse --short HEAD", { encoding: "utf8" }).trim()
-  } catch {
-    return "unknown"
-  }
-}
-
-mkdirSync("var", { recursive: true })
-writeFileSync(
-  "var/build-info.json",
-  JSON.stringify({ commit: shortSha(), builtAt: new Date().toISOString() }, null, 2)
-)
-console.log("build-info: записан var/build-info.json")
-```
-
-- [ ] **Шаг 2: `lib/build-info.ts`**
+- [ ] **Шаг 1: `lib/build-info.ts`**
 
 ```ts
 import { readFileSync } from "node:fs"
@@ -2609,7 +2617,7 @@ export function readBuildInfo(): BuildInfo {
 }
 ```
 
-- [ ] **Шаг 3: `components/env-badge.tsx`**
+- [ ] **Шаг 2: `components/env-badge.tsx`**
 
 ```tsx
 import { env } from "@/lib/env"
@@ -2653,15 +2661,15 @@ export function EnvBadge({ url }: { url: string }) {
 }
 ```
 
-- [ ] **Шаг 4: Проверка**
+- [ ] **Шаг 3: Проверка**
 
 Run: `node scripts/build-info.mjs && cat var/build-info.json`
 Expected: файл создан, в нём короткий SHA и время.
 
-- [ ] **Шаг 5: Коммит**
+- [ ] **Шаг 4: Коммит**
 
 ```bash
-git add scripts/build-info.mjs lib/build-info.ts components/env-badge.tsx
+git add lib/build-info.ts components/env-badge.tsx
 git commit -m "feat: плашка окружения и сведения о сборке"
 ```
 
