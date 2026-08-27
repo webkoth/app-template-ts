@@ -49,7 +49,7 @@
 
 | Что | Где |
 |---|---|
-| имя пакета | `package.json` |
+| имя пакета | `package.json` — в `package-lock.json` имя подтянет сам `npm install` на шаге F, руками его не правят |
 | имя базы | `.env.example`, `.github/workflows/deploy.yml` |
 | имя куки сессии | `lib/auth/token.ts` |
 | имя процесса и слаг | `.github/workflows/deploy.yml`, `backup.yml` |
