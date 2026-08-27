@@ -42,8 +42,8 @@ rm -f "/etc/nginx/sites-enabled/${SLUG}" "/etc/nginx/sites-available/${SLUG}"
 nginx -t && systemctl reload nginx
 
 sudo -u postgres psql -v ON_ERROR_STOP=0 <<SQL
-DROP DATABASE IF EXISTS ${SLUG}_prod;
-DROP ROLE IF EXISTS ${SLUG}_app;
+DROP DATABASE IF EXISTS "${SLUG}_prod";
+DROP ROLE IF EXISTS "${SLUG}_app";
 SQL
 
 rm -rf "/var/www/${SLUG}"

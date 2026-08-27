@@ -68,9 +68,12 @@ BOOTSTRAP_PASS=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-16)
 echo "Готовлю $SLUG: порт $PORT, домен $DOMAIN"
 
 # --- PostgreSQL ---
+# Идентификаторы в кавычках. Слаг допускает дефис, а PostgreSQL без кавычек
+# на нём спотыкается: CREATE ROLE smoke-app_app — синтаксическая ошибка, и
+# любой слаг с дефисом не заводился бы вовсе.
 sudo -u postgres psql -v ON_ERROR_STOP=1 <<SQL
-CREATE ROLE ${SLUG}_app LOGIN PASSWORD '${DB_PASS}';
-CREATE DATABASE ${SLUG}_prod OWNER ${SLUG}_app;
+CREATE ROLE "${SLUG}_app" LOGIN PASSWORD '${DB_PASS}';
+CREATE DATABASE "${SLUG}_prod" OWNER "${SLUG}_app";
 SQL
 
 # --- Каталог и окружение ---
