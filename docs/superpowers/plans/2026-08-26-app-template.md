@@ -1802,7 +1802,15 @@ export function LoginForm() {
     <form action={action} className="flex w-full max-w-sm flex-col gap-4">
       <div className="flex flex-col gap-2">
         <Label htmlFor="login">Логин</Label>
+        {/*
+          key привязан к значению: defaultValue применяется только при
+          монтировании, и без пересоздания поля Base UI предупреждает о
+          смене значения у неконтролируемого контрола, а показанное не
+          обновляется. Контролируемое поле здесь было бы дороже: состояние
+          ради одного случая — вернуть введённое после отказа.
+        */}
         <Input
+          key={state?.values?.login ?? ""}
           id="login"
           name="login"
           autoComplete="username"
@@ -2073,11 +2081,21 @@ export function UserForm() {
     <form action={action} className="flex flex-col gap-4 sm:flex-row sm:items-end">
       <div className="flex flex-col gap-2">
         <Label htmlFor="login">Логин</Label>
-        <Input id="login" name="login" defaultValue={state?.values?.login ?? ""} />
+        <Input
+          key={state?.values?.login ?? ""}
+          id="login"
+          name="login"
+          defaultValue={state?.values?.login ?? ""}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="name">Имя</Label>
-        <Input id="name" name="name" defaultValue={state?.values?.name ?? ""} />
+        <Input
+          key={state?.values?.name ?? ""}
+          id="name"
+          name="name"
+          defaultValue={state?.values?.name ?? ""}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="role">Роль</Label>
@@ -2642,6 +2660,7 @@ export function ExpenseForm({ today }: { today: string }) {
       <div className="flex flex-col gap-2">
         <Label htmlFor="date">Дата</Label>
         <Input
+          key={state?.values?.date || today}
           id="date"
           name="date"
           type="date"
@@ -2650,7 +2669,12 @@ export function ExpenseForm({ today }: { today: string }) {
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="title">Назначение</Label>
-        <Input id="title" name="title" defaultValue={state?.values?.title ?? ""} />
+        <Input
+          key={state?.values?.title ?? ""}
+          id="title"
+          name="title"
+          defaultValue={state?.values?.title ?? ""}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="category">Категория</Label>
@@ -2670,6 +2694,7 @@ export function ExpenseForm({ today }: { today: string }) {
       <div className="flex flex-col gap-2">
         <Label htmlFor="amount">Сумма</Label>
         <Input
+          key={state?.values?.amount ?? ""}
           id="amount"
           name="amount"
           inputMode="decimal"
@@ -3525,6 +3550,11 @@ git commit -m "test: e2e-смоук входа, прав и образцовой
   начинает отдавать одну и ту же сессию всем, либо переход просто не
   происходит. Наружу должны выходить только настоящие сбои.
 - После успешной мутации — `revalidatePath(...)`.
+- Вместе с ошибкой форма получает обратно введённое (`values` в `FormState`),
+  кроме паролей. React сбрасывает неконтролируемые поля после server action,
+  и без этого одна опечатка заставляет набирать форму заново. Полю нужен
+  `key`, привязанный к значению: `defaultValue` применяется только при
+  монтировании.
 - Каждая мутация данных пишется в журнал аудита через
   `writeAudit` из `lib/auth/audit.ts`.
 
