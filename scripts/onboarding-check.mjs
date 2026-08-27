@@ -77,6 +77,17 @@ for (const r of rows) {
   console.log(`${r.state.padEnd(5)} ${r.name.padEnd(width)}  ${r.note}`)
 }
 console.log("")
+// Итог не должен противоречить таблице. «Всё готово» при трёх WARN выше —
+// это разрешение остановиться там, где останавливаться рано: после
+// настоящей установки замечаний быть не должно, все три гаснут. FAIL
+// блокирует, WARN — нет, но молчать о нём в сводке нельзя.
 const failed = rows.filter((r) => r.state === "FAIL").length
-console.log(failed ? `Не готово: ${failed}` : "Всё готово")
+const warned = rows.filter((r) => r.state === "WARN").length
+console.log(
+  failed
+    ? `Не готово: ${failed}`
+    : warned
+      ? `Готово, но есть замечания: ${warned} — посмотри строки WARN`
+      : "Всё готово"
+)
 process.exitCode = failed ? 1 : 0
