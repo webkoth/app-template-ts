@@ -103,7 +103,7 @@ export async function login(
     )
   }
 
-  await bootstrapOwnerIfEmpty()
+  await bootstrapAdminIfEmpty()
 
   const user = await prisma.user.findUnique({ where: { login } })
   if (
@@ -143,13 +143,13 @@ export async function logout(): Promise<void> {
 }
 
 /**
- * Ленивый bootstrap владельца: работает только при пустой таблице.
+ * Ленивый bootstrap первой учётной записи: работает только при пустой таблице.
  * Так первый вход возможен без ручного захода в базу, а на живом
  * контуре с людьми переменные уже ничего не делают.
  */
 let tableKnownNonEmpty = false
 
-async function bootstrapOwnerIfEmpty(): Promise<void> {
+async function bootstrapAdminIfEmpty(): Promise<void> {
   // Один процесс на контур, поэтому флага в памяти достаточно: после
   // первого же непустого ответа лишний запрос на каждый вход не нужен.
   if (tableKnownNonEmpty) return
@@ -166,7 +166,7 @@ async function bootstrapOwnerIfEmpty(): Promise<void> {
     await prisma.user.create({
       data: {
         login: APP_BOOTSTRAP_LOGIN.toLowerCase(),
-        name: APP_BOOTSTRAP_NAME ?? "Владелец",
+        name: APP_BOOTSTRAP_NAME,
         role: "admin",
         passwordHash: hashPassword(APP_BOOTSTRAP_PASSWORD),
       },

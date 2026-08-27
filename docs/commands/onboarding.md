@@ -95,15 +95,15 @@
   - **macOS/Linux:** `createdb <слаг>_dev`
 - `cp .env.example .env`, подставь `DATABASE_URL`, сгенерируй
   `APP_AUTH_SECRET`:
-  `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
-  и придумай `APP_BOOTSTRAP_PASSWORD`.
+  `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+  `APP_BOOTSTRAP_*` не трогай: пара всегда admin / admin.
 - `npm install`
 - `npx prisma migrate dev`
 - `npx prisma db seed`
 - `npx playwright install chromium`
-- `npm run dev`, открой http://localhost:3000, войди учёткой из
-  `APP_BOOTSTRAP_*`, покажи пользователю главную страницу и раздел
-  «Расходы». Останови dev-сервер.
+- `npm run dev`, открой http://localhost:3000, войди парой admin / admin,
+  покажи пользователю главную страницу и раздел «Расходы». Останови
+  dev-сервер.
 - `node scripts/onboarding-check.mjs` — покажи таблицу.
 
 ## G. Ключ машины
@@ -158,11 +158,11 @@ Host <слаг>-ops
 Проверь контур: `curl -s -o /dev/null -w "%{http_code}" https://<слаг>.161.104.50.20.sslip.io`
 Ответ 200 или 307 — контур жив.
 
-Возьми пароль первого входа и передай его пользователю для владельца:
-`ssh <слаг>-ops sudo app-secret <слаг> APP_BOOTSTRAP_PASSWORD`
+Первый вход на контуре — admin / admin.
 
-Скажи прямо: этот пароль передаётся лично, после первого входа владелец его
-меняет, а `APP_BOOTSTRAP_*` убирается из `/var/www/<слаг>/.env`.
+Скажи прямо: контур открыт снаружи, а эта пара известна всем, у кого есть
+шаблон. Пароль меняют сразу после первого входа, а `APP_BOOTSTRAP_*`
+убирают из `/var/www/<слаг>/.env`.
 
 ## K. Завершение
 

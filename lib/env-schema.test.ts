@@ -53,6 +53,32 @@ describe("parseEnv", () => {
     expect(parseEnv(rest).COOKIE_SECURE).toBe(false)
   })
 
+  // Пара фиксирована решением владельца. Тест держит именно значения, а не
+  // «что-нибудь непустое»: контур, поднятый без APP_BOOTSTRAP_*, должен
+  // пускать той же парой, иначе первого входа не будет вовсе.
+  it("по умолчанию заводит учётку admin/admin", () => {
+    const env = parseEnv(valid)
+    expect(env.APP_BOOTSTRAP_LOGIN).toBe("admin")
+    expect(env.APP_BOOTSTRAP_PASSWORD).toBe("admin")
+  })
+
+  it("не мешает задать свою пару", () => {
+    const env = parseEnv({
+      ...valid,
+      APP_BOOTSTRAP_LOGIN: "chief",
+      APP_BOOTSTRAP_PASSWORD: "своя-длинная-строка",
+    })
+    expect(env.APP_BOOTSTRAP_LOGIN).toBe("chief")
+  })
+
+  // Пустое значение — способ выключить bootstrap. Схема обязана его
+  // пропускать: с проверкой на непустоту отказаться было бы нельзя.
+  it("пропускает пустой логин как выключенный bootstrap", () => {
+    expect(
+      parseEnv({ ...valid, APP_BOOTSTRAP_LOGIN: "" }).APP_BOOTSTRAP_LOGIN
+    ).toBe("")
+  })
+
   it("отклоняет строку подключения, не похожую на postgresql", () => {
     expect(() => parseEnv({ ...valid, DATABASE_URL: "мойбоженька" })).toThrow(
       /DATABASE_URL/

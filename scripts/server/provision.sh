@@ -63,7 +63,6 @@ trap cleanup EXIT
 DOMAIN="${SLUG}.${BASE_DOMAIN}"
 DB_PASS=$(openssl rand -hex 24)
 AUTH_SECRET=$(openssl rand -hex 32)
-BOOTSTRAP_PASS=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-16)
 
 echo "Готовлю $SLUG: порт $PORT, домен $DOMAIN"
 
@@ -84,9 +83,9 @@ DATABASE_URL="postgresql://${SLUG}_app:${DB_PASS}@localhost:5432/${SLUG}_prod"
 APP_ENV="production"
 APP_AUTH_SECRET="${AUTH_SECRET}"
 COOKIE_SECURE="true"
-APP_BOOTSTRAP_LOGIN="owner"
-APP_BOOTSTRAP_PASSWORD="${BOOTSTRAP_PASS}"
-APP_BOOTSTRAP_NAME="Владелец"
+APP_BOOTSTRAP_LOGIN="admin"
+APP_BOOTSTRAP_PASSWORD="admin"
+APP_BOOTSTRAP_NAME="Администратор"
 ENV
 chown deploy:deploy "/var/www/$SLUG/.env"
 chmod 600 "/var/www/$SLUG/.env"
@@ -231,7 +230,7 @@ $(cat "/home/deploy/.ssh/${SLUG}_repo.pub")
   1. добавь ключ выше в репозиторий: Settings → Deploy keys (read-only);
   2. приватный ключ для Actions забери конвейером, не показывая на экране:
      ssh ops@<сервер> sudo app-deploy-key ${SLUG} | gh secret set DEPLOY_SSH_KEY
-  3. пароль первого входа: sudo app-secret ${SLUG} APP_BOOTSTRAP_PASSWORD
-     Передай его владельцу лично. После первого входа владелец меняет
-     пароль, а APP_BOOTSTRAP_* убирается из /var/www/${SLUG}/.env.
+  3. первый вход — admin / admin. Контур открыт снаружи, и эта пара
+     известна всем, у кого есть шаблон: смени пароль сразу после входа
+     и убери APP_BOOTSTRAP_* из /var/www/${SLUG}/.env.
 OUT

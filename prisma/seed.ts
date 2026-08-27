@@ -14,7 +14,7 @@ async function main() {
   // «единственная точка» держится на честном слове.
   const local = env.APP_ENV === "local"
 
-  const login = (env.APP_BOOTSTRAP_LOGIN ?? "owner").toLowerCase()
+  const login = env.APP_BOOTSTRAP_LOGIN.toLowerCase()
   const password = env.APP_BOOTSTRAP_PASSWORD
   if (password) {
     await prisma.user.upsert({
@@ -22,7 +22,7 @@ async function main() {
       update: {},
       create: {
         login,
-        name: env.APP_BOOTSTRAP_NAME ?? "Владелец",
+        name: env.APP_BOOTSTRAP_NAME,
         role: "admin",
         passwordHash: hashPassword(password),
       },
