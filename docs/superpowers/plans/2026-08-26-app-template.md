@@ -355,7 +355,14 @@ const schema = z
     // и делать это в рабочей базе нельзя.
     DATABASE_URL_E2E: z.string().optional(),
     APP_BOOTSTRAP_LOGIN: z.string().optional(),
-    APP_BOOTSTRAP_PASSWORD: z.string().optional(),
+    // Первая учётная запись — сразу admin. Слабый пароль здесь означает
+    // боевой контур с администратором, которого подберут за минуту, и
+    // проверить это некому: bootstrap срабатывает молча при первом входе.
+    APP_BOOTSTRAP_PASSWORD: z
+      .string()
+      .min(8, "нужен пароль не короче 8 символов")
+      .refine((v) => !/^\d+$/.test(v), "пароль из одних цифр не годится")
+      .optional(),
     APP_BOOTSTRAP_NAME: z.string().optional(),
   })
   .refine((e) => e.APP_ENV !== "production" || e.COOKIE_SECURE, {
@@ -440,6 +447,8 @@ COOKIE_SECURE="false"
 
 # Ленивый bootstrap первой учётной записи: работает только при пустой
 # таблице пользователей. После первого входа значения можно убрать.
+# Пароль — не короче 8 символов и не из одних цифр: эта учётка сразу admin,
+# и проверять её силу больше некому.
 APP_BOOTSTRAP_LOGIN="owner"
 APP_BOOTSTRAP_PASSWORD=""
 APP_BOOTSTRAP_NAME="Владелец"
@@ -3103,6 +3112,13 @@ E2E не зависит от сида: данные создаются внут�
 **Files:**
 - Create: `tests/e2e/helpers.ts`, `tests/e2e/auth.spec.ts`, `tests/e2e/expenses.spec.ts`, `scripts/prepare-e2e-db.mjs`
 - Уже создан в задаче 1: `tests/e2e/db-url.ts`
+
+Осторожно с лимитом по адресу: весь прогон идёт с одного адреса, а
+`BY_ADDRESS` допускает 30 неудач за 15 минут. Сценарии с неверным паролем
+складываются, и при их росте прогон однажды упрётся в блокировку, уронив
+тесты, которые к входу отношения не имеют. Если это случится — не поднимай
+порог в `rate-limit.ts`, а разнеси сценарии или сбрасывай счётчик между
+ними: порог там подобран для людей, а не для тестов.
 - Modify: `package.json` (добавить `pretest:e2e`)
 
 - [ ] **Шаг 1: `scripts/prepare-e2e-db.mjs`**
@@ -3261,6 +3277,19 @@ test("viewer не открывает то, что требует admin", async (
     await page.goto(route.path)
     await expect(page, `маршрут ${route.path} для viewer`).toHaveURL("/")
   }
+})
+
+// При лимите в пять попыток потеря логина после опечатки в пароле
+// заставляет перенабирать его каждый раз — и упираться в блокировку
+// быстрее, чем нужно.
+test("после неудачной попытки логин остаётся в поле", async ({ page }) => {
+  const user = await makeUser("viewer")
+  await page.goto("/login")
+  await page.getByLabel("Логин").fill(user.login)
+  await page.getByLabel("Пароль").fill("не тот пароль")
+  await page.getByRole("button", { name: "Войти" }).click()
+  await expect(page.getByRole("alert")).toBeVisible()
+  await expect(page.getByLabel("Логин")).toHaveValue(user.login)
 })
 
 test("не-admin не открывает журнал и пользователей", async ({ page }) => {
