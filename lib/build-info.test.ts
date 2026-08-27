@@ -1,63 +1,54 @@
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { readBuildInfo } from "./build-info"
 
-const PATH = "var/build-info.json"
+let dir: string
+const at = (name: string) => join(dir, name)
 
-// Файл пишет `scripts/build-info.mjs` в `prebuild` и он же лежит в .gitignore
-// — здесь его состояние снаружи теста непредсказуемо. Тест запоминает, что
-// было (если было), и восстанавливает после себя, а не просто удаляет: если
-// снаружи файл уже существовал, стирать его без возврата — грубо.
-let existedBefore: boolean
-let original: string | null = null
-
-beforeEach(() => {
-  existedBefore = existsSync(PATH)
-  original = existedBefore ? readFileSync(PATH, "utf8") : null
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "build-info-"))
+  writeFileSync(
+    at("full.json"),
+    JSON.stringify({ commit: "abc1234", builtAt: "2026-08-27T09:30:44.594Z" })
+  )
+  writeFileSync(at("empty.json"), "{}")
+  writeFileSync(at("garbage.json"), "это не json {{{")
 })
 
-afterEach(() => {
-  if (existedBefore && original !== null) {
-    mkdirSync("var", { recursive: true })
-    writeFileSync(PATH, original)
-  } else {
-    rmSync(PATH, { force: true })
-  }
-})
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 describe("readBuildInfo", () => {
-  it("файла нет — заглушка для локальной разработки", () => {
-    rmSync(PATH, { force: true })
-    expect(readBuildInfo()).toEqual({ commit: "dev", builtAt: null })
-  })
-
-  it("файл есть, но это не JSON — та же заглушка, а не падение", () => {
-    mkdirSync("var", { recursive: true })
-    writeFileSync(PATH, "это не json")
-    expect(readBuildInfo()).toEqual({ commit: "dev", builtAt: null })
-  })
-
-  it("валидный JSON без полей — недостающие поля подставляются", () => {
-    mkdirSync("var", { recursive: true })
-    writeFileSync(PATH, "{}")
-    expect(readBuildInfo()).toEqual({ commit: "unknown", builtAt: null })
-  })
-
-  it("валидный JSON с полями — значения возвращаются как есть", () => {
-    mkdirSync("var", { recursive: true })
-    writeFileSync(
-      PATH,
-      JSON.stringify({ commit: "abc1234", builtAt: "2026-08-27T09:00:00.000Z" })
-    )
-    expect(readBuildInfo()).toEqual({
+  it("читает коммит и время сборки", () => {
+    expect(readBuildInfo(at("full.json"))).toEqual({
       commit: "abc1234",
-      builtAt: "2026-08-27T09:00:00.000Z",
+      builtAt: "2026-08-27T09:30:44.594Z",
+    })
+  })
+
+  // Локально файла нет никогда: его пишет prebuild, а next dev не собирает.
+  // Падение здесь уронило бы главную страницу на машине разработчика.
+  it("без файла отдаёт заглушку, а не падает", () => {
+    expect(readBuildInfo(at("нет-такого.json"))).toEqual({
+      commit: "dev",
+      builtAt: null,
+    })
+  })
+
+  it("на битом файле отдаёт ту же заглушку", () => {
+    expect(readBuildInfo(at("garbage.json"))).toEqual({
+      commit: "dev",
+      builtAt: null,
+    })
+  })
+
+  // Файл есть и разобрался, но полей нет — это не «локально», а «сборка
+  // была, а сведения потерялись». Отсюда unknown, а не dev.
+  it("на пустом объекте отличает потерянные сведения от их отсутствия", () => {
+    expect(readBuildInfo(at("empty.json"))).toEqual({
+      commit: "unknown",
+      builtAt: null,
     })
   })
 })
