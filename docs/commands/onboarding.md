@@ -55,7 +55,7 @@
 | имя процесса и слаг | `.github/workflows/deploy.yml`, `backup.yml` |
 | заголовки | `AGENTS.md`, `CLAUDE.md`, `README.md`, `app/layout.tsx` |
 | правило `gh` | `.claude/settings.json` |
-| имя тестовой базы | `.github/workflows/deploy.yml`, `scripts/prepare-e2e-db.mjs`, `lib/env-schema.test.ts`, `tests/e2e/db-url.ts` |
+| имя тестовой базы | `.github/workflows/deploy.yml`, `.github/workflows/ci.yml`, `scripts/prepare-e2e-db.mjs`, `lib/env-schema.test.ts`, `tests/e2e/db-url.ts` |
 
 Глобальный `sed` сломает половину молча: одно и то же слово в разных файлах
 значит разное, и часть вхождений менять нельзя.

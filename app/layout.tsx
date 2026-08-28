@@ -4,6 +4,10 @@ import { getSessionUser } from "@/lib/auth/session"
 import { SiteNav } from "@/components/site-nav"
 import { ThemeProvider } from "@/components/theme-provider"
 import "./globals.css"
+import { Inter } from "next/font/google"
+import { cn } from "@/lib/utils"
+
+const inter = Inter({ subsets: ["latin"], variable: "--font-sans" })
 
 export const metadata: Metadata = {
   title: "apptemplate",
@@ -43,7 +47,11 @@ export default async function RootLayout({
 }) {
   const user = await navUser()
   return (
-    <html lang="ru" suppressHydrationWarning>
+    <html
+      lang="ru"
+      suppressHydrationWarning
+      className={cn("font-sans", inter.variable)}
+    >
       <body className="bg-background text-foreground antialiased">
         <ThemeProvider>
           {user ? <SiteNav user={user} /> : null}

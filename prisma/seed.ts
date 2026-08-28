@@ -1,11 +1,18 @@
 import { PrismaClient } from "@prisma/client"
+import { PrismaPg } from "@prisma/adapter-pg"
 import { env } from "../lib/env"
 import { hashPassword } from "../lib/auth/password"
 import { CATEGORIES } from "../lib/domain/expenses"
 
 // Демо-данные только локально. На боевом контуре выдуманные расходы
 // кто-нибудь примет за настоящие, и заметить подделку будет нечем.
-const prisma = new PrismaClient()
+//
+// Клиент свой, а не из lib/db.ts: сид — standalone-скрипт под tsx. С Prisma 7
+// соединение идёт через driver adapter, адрес — из lib/env.ts, как и везде
+// в коде приложения.
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: env.DATABASE_URL }),
+})
 
 async function main() {
   // Окружение — только через lib/env.ts, как и везде в проекте. Сид
