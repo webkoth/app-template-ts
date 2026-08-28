@@ -35,11 +35,13 @@ export interface Theme {
 }
 
 /**
- * Статусные цвета общие для всех тем: «ошибка» и «успех» означают одно и то
- * же в любом оформлении, и разводить их по темам значит завести пять
- * способов показать одну и ту же ошибку.
+ * Цвета, общие для всех тем и не зависящие от оформления: статусы (ошибка,
+ * успех, предупреждение, информирование, выделение) плюс rose — пятый цвет
+ * категориальной палитры графиков. «Ошибка» означает одно и то же в любом
+ * оформлении, и разводить статусы по темам значит завести пять способов
+ * показать одну и ту же ошибку.
  */
-export interface Statuses {
+export interface SharedColors {
   destructive: string
   success: string
   successForeground: string
@@ -53,7 +55,7 @@ export interface Statuses {
   rose: string
 }
 
-export const STATUSES: Record<"light" | "dark", Statuses> = {
+export const SHARED_COLORS: Record<"light" | "dark", SharedColors> = {
   light: {
     destructive: "oklch(0.577 0.245 27.325)",
     success: "oklch(0.58 0.14 152)",

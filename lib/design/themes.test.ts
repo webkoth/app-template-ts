@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { DEFAULT_THEME, THEMES } from "./themes"
+import { DEFAULT_THEME, SHARED_COLORS, THEMES } from "./themes"
 
 const MODES = ["light", "dark"] as const
 const RAMP_KEYS = [
@@ -13,6 +13,22 @@ const RAMP_KEYS = [
   "border",
   "ring",
 ] as const
+const SHARED_COLOR_KEYS = [
+  "destructive",
+  "success",
+  "successForeground",
+  "warning",
+  "warningForeground",
+  "info",
+  "infoForeground",
+  "highlight",
+  "highlightForeground",
+  "rose",
+] as const
+
+// TODO прошло бы проверку на непустоту, но не является цветом: значение
+// обязано быть функцией oklch(...), как и заявлено в комментариях модуля.
+const COLOR_PATTERN = /^oklch\(/
 
 describe("набор тем", () => {
   it("содержит пять тем с уникальными именами", () => {
@@ -33,11 +49,27 @@ describe("набор тем", () => {
     for (const theme of THEMES) {
       for (const mode of MODES) {
         for (const key of RAMP_KEYS) {
-          expect(theme[mode][key], `${theme.name}.${mode}.${key}`).toMatch(/\S/)
+          expect(theme[mode][key], `${theme.name}.${mode}.${key}`).toMatch(
+            COLOR_PATTERN
+          )
         }
       }
       expect(theme.radius, `${theme.name}.radius`).toMatch(/rem$/)
       expect(theme.label, `${theme.name}.label`).toMatch(/\S/)
+    }
+  })
+
+  // Следующая задача разворачивает SHARED_COLORS в CSS-токены наравне с
+  // ramp-значениями тем: пустое или нецветовое поле здесь так же невидимо
+  // сломает кнопку на чужом контуре, как и в THEMES.
+  it("общие цвета заданы во всех режимах", () => {
+    for (const mode of MODES) {
+      for (const key of SHARED_COLOR_KEYS) {
+        expect(
+          SHARED_COLORS[mode][key],
+          `SHARED_COLORS.${mode}.${key}`
+        ).toMatch(COLOR_PATTERN)
+      }
     }
   })
 })
