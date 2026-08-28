@@ -1,6 +1,6 @@
 import { cookies } from "next/headers"
 import { env } from "@/lib/env"
-import { AUTH_COOKIE, createSessionToken, sessionMaxAge } from "./token"
+import { AUTH_COOKIE, SESSION_MAX_AGE, createSessionToken } from "./token"
 
 /**
  * Единственное место, где выдаётся сессионная кука. Собрано в одну функцию
@@ -8,18 +8,17 @@ import { AUTH_COOKIE, createSessionToken, sessionMaxAge } from "./token"
  */
 export async function setSessionCookie(
   login: string,
-  secret: string,
-  rescue = false
+  secret: string
 ): Promise<void> {
   const store = await cookies()
-  store.set(AUTH_COOKIE, createSessionToken(login, secret, rescue), {
+  store.set(AUTH_COOKIE, createSessionToken(login, secret), {
     httpOnly: true,
     sameSite: "lax",
     // Флаг из env.COOKIE_SECURE: схема env требует его true на боевом
     // контуре (там HTTPS) и по умолчанию держит false локально, где его нет.
     secure: env.COOKIE_SECURE,
     path: "/",
-    maxAge: sessionMaxAge(rescue),
+    maxAge: SESSION_MAX_AGE,
   })
 }
 

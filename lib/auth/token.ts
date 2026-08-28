@@ -2,16 +2,6 @@ import { createHmac, timingSafeEqual } from "node:crypto"
 
 export const AUTH_COOKIE = "apptemplate_session"
 export const SESSION_MAX_AGE = 60 * 60 * 24 * 7 // 7 дней, секунды
-/**
- * Аварийная сессия живёт час: отозвать её нечем — записи в БД у неё нет,
- * а часа с запасом хватает, чтобы завести настоящего админа.
- */
-export const RESCUE_MAX_AGE = 60 * 60 // 1 час, секунды
-
-/** Срок жизни сессии по её типу, секунды. */
-export function sessionMaxAge(rescue: boolean): number {
-  return rescue ? RESCUE_MAX_AGE : SESSION_MAX_AGE
-}
 
 function base64url(input: Buffer | string): string {
   return Buffer.from(input)
@@ -27,8 +17,6 @@ function sign(payload: string, secret: string): string {
 
 export interface SessionClaims {
   login: string
-  /** Вход был по аварийной учётке из env, а не по записи в БД. */
-  rescue: boolean
   /** Время выдачи, мс. Сверяется с User.sessionsValidFrom при отзыве сессий. */
   issuedAt: number
 }
@@ -36,17 +24,14 @@ export interface SessionClaims {
 /**
  * Роль в токен НЕ кладём: она читается из БД на каждом запросе, поэтому смена
  * роли и блокировка учётки действуют сразу, без перелогина. В токене только
- * логин и признак аварийного входа — его в БД проверить не по чему.
+ * логин и время выдачи.
  */
 export function createSessionToken(
   login: string,
   secret: string,
-  rescue = false,
   now = Date.now()
 ): string {
-  const data = base64url(
-    JSON.stringify({ u: login, t: now, r: rescue ? 1 : 0 })
-  )
+  const data = base64url(JSON.stringify({ u: login, t: now }))
   return `${data}.${sign(data, secret)}`
 }
 
@@ -72,9 +57,8 @@ export function verifySessionToken(
     )
     if (!json || typeof json.t !== "number") return null
     if (typeof json.u !== "string") return null
-    const rescue = json.r === 1
-    if (now - json.t > sessionMaxAge(rescue) * 1000) return null
-    return { login: json.u, rescue, issuedAt: json.t }
+    if (now - json.t > SESSION_MAX_AGE * 1000) return null
+    return { login: json.u, issuedAt: json.t }
   } catch {
     return null
   }

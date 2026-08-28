@@ -171,12 +171,17 @@ echo "localhost:5432:${SLUG}_prod:${SLUG}_app:${DB_PASS}" >> /home/deploy/.pgpas
 cat > "/etc/cron.d/${SLUG}-backup" <<CRON
 # Ночная копия ${SLUG}_prod. Хранение: 14 дней плюс по одной на 1-е число.
 #
+# Месячная копия узнаётся по дню в имени, а не по подстроке '-01-'. Имя вида
+# ${SLUG}-2026-01-15-0317.sql.gz тоже содержит '-01-' — в позиции месяца, — и
+# по такому шаблону январские копии не удалялись бы никогда. Шаблон привязан
+# к хвосту имени: за днём идут часы-минуты и расширение.
+#
 # Роль указана явно. Без -U pg_dump пошёл бы в базу под ролью deploy —
 # такой в PostgreSQL нет, и копия не снималась бы каждую ночь молча.
 # Ошибки идут в лог, а не в /dev/null: незаметно сломанный бэкап хуже
 # отсутствующего, потому что на него рассчитывают.
 17 3 * * * deploy pg_dump -U ${SLUG}_app -h localhost ${SLUG}_prod 2>>/home/deploy/backups/${SLUG}/backup.log | gzip > /home/deploy/backups/${SLUG}/${SLUG}-\$(date +\%F-\%H\%M).sql.gz
-37 3 * * * deploy find /home/deploy/backups/${SLUG} -name '*.sql.gz' -mtime +14 ! -name '*-01-*' -delete
+37 3 * * * deploy find /home/deploy/backups/${SLUG} -name '*.sql.gz' -mtime +14 ! -name '*-01-[0-9][0-9][0-9][0-9].sql.gz' -delete
 CRON
 chmod 644 "/etc/cron.d/${SLUG}-backup"
 

@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db"
-import { getSessionUser, requireUser } from "@/lib/auth/session"
+import { requireUser } from "@/lib/auth/session"
 import { formatDate, toDateInputValue } from "@/lib/domain/dates"
 import { formatMoney } from "@/lib/domain/money"
 import { total, totalByCategory } from "@/lib/domain/expenses"
@@ -21,9 +21,8 @@ import {
 import { ExpenseForm } from "./expense-form"
 
 export default async function ExpensesPage() {
-  await requireUser()
-  const user = await getSessionUser()
-  const canWrite = user?.role === "editor" || user?.role === "admin"
+  const user = await requireUser()
+  const canWrite = user.role === "editor" || user.role === "admin"
 
   const rows = await prisma.expense.findMany({ orderBy: { date: "desc" } })
   const byCategory = totalByCategory(rows)
