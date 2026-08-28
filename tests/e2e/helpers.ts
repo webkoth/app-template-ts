@@ -1,12 +1,14 @@
 import { expect, type Page } from "@playwright/test"
 import { PrismaClient } from "@prisma/client"
+import { PrismaPg } from "@prisma/adapter-pg"
 import { hashPassword } from "../../lib/auth/password"
 import { e2eDatabaseUrl } from "./db-url"
 
 // Тот же адрес, что playwright.config задаёт серверу. Если бы каждый решал
 // сам, тест писал бы в одну базу, а приложение читало из другой.
+// С Prisma 7 адрес передаётся driver adapter'ом: опции datasources больше нет.
 const prisma = new PrismaClient({
-  datasources: { db: { url: e2eDatabaseUrl() } },
+  adapter: new PrismaPg({ connectionString: e2eDatabaseUrl() }),
 })
 
 /** Учётная запись под конкретный тест. Логин уникален — тесты не мешают друг другу. */

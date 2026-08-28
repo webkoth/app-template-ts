@@ -2,9 +2,10 @@ generator client {
   provider = "prisma-client-js"
 }
 
+// Адреса базы здесь нет: с Prisma 7 её url живёт в prisma.config.ts (для
+// миграций) и в driver adapter внутри lib/db.ts (для самого приложения).
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 enum Role {
