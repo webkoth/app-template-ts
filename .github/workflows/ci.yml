@@ -9,11 +9,28 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    # Postgres поднимается и здесь, а не только в доставке: e2e обязаны
+    # прогоняться на ветке, до merge. Иначе красный смоук обнаруживался бы
+    # уже после слияния — `main` успевал бы принять коммит, который на
+    # контур не поедет, и точка отката указывала бы на заведомо битое.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: apptemplate_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     # Переменные заданы на весь job, а не на шаг сборки: любой модуль,
     # который импортирует lib/env.ts, требует их уже при импорте — а такой
     # модуль однажды окажется в цепочке импортов теста.
     env:
-      DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/apptemplate_test
       APP_ENV: local
       APP_AUTH_SECRET: ci-build-secret-not-used-anywhere-real
       COOKIE_SECURE: "false"
@@ -28,4 +45,10 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test
-      - run: npm run build
+      - run: npx prisma migrate deploy
+      - run: npx playwright install --with-deps chromium
+      # Отдельного `npm run build` нет намеренно: production-сборку делает
+      # сам playwright (webServer в playwright.config.ts), и второй build
+      # удвоил бы самый долгий шаг прогона. Сломанная сборка всё равно
+      # валит прогон — сервер просто не поднимется.
+      - run: npm run test:e2e
