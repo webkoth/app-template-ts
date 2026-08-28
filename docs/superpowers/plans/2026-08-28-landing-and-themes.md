@@ -138,11 +138,15 @@ export interface Theme {
 }
 
 /**
- * Статусные цвета общие для всех тем: «ошибка» и «успех» означают одно и то
- * же в любом оформлении, и разводить их по темам значит завести пять
+ * Цвета, общие для всех тем и не зависящие от оформления: статусы плюс rose
+ * как пятый цвет категориальной палитры. «Ошибка» означает одно и то же в
+ * любом оформлении, и разводить статусы по темам значит завести пять
  * способов показать одну и ту же ошибку.
+ *
+ * Имя уточнено после код-ревью задачи 1: rose статусом не является, и
+ * интерфейс с именем Statuses врал бы о своём содержимом.
  */
-export interface Statuses {
+export interface SharedColors {
   destructive: string
   success: string
   successForeground: string
@@ -156,7 +160,7 @@ export interface Statuses {
   rose: string
 }
 
-export const STATUSES: Record<"light" | "dark", Statuses> = {
+export const SHARED_COLORS: Record<"light" | "dark", SharedColors> = {
   light: {
     destructive: "oklch(0.577 0.245 27.325)",
     success: "oklch(0.58 0.14 152)",
@@ -445,11 +449,11 @@ Expected: FAIL — `Failed to resolve import "./css"`
  * у неё нет.
  */
 
-import { STATUSES, type Ramp, type Statuses, type Theme } from "./themes"
+import { SHARED_COLORS, type Ramp, type SharedColors, type Theme } from "./themes"
 
 const INDENT = "    "
 
-function declarations(ramp: Ramp, status: Statuses): [string, string][] {
+function declarations(ramp: Ramp, shared: SharedColors): [string, string][] {
   return [
     ["--background", ramp.background],
     ["--foreground", ramp.foreground],
@@ -465,24 +469,24 @@ function declarations(ramp: Ramp, status: Statuses): [string, string][] {
     ["--muted-foreground", ramp.mutedForeground],
     ["--accent", ramp.muted],
     ["--accent-foreground", ramp.foreground],
-    ["--destructive", status.destructive],
-    ["--success", status.success],
-    ["--success-foreground", status.successForeground],
-    ["--warning", status.warning],
-    ["--warning-foreground", status.warningForeground],
-    ["--info", status.info],
-    ["--info-foreground", status.infoForeground],
-    ["--highlight", status.highlight],
-    ["--highlight-foreground", status.highlightForeground],
+    ["--destructive", shared.destructive],
+    ["--success", shared.success],
+    ["--success-foreground", shared.successForeground],
+    ["--warning", shared.warning],
+    ["--warning-foreground", shared.warningForeground],
+    ["--info", shared.info],
+    ["--info-foreground", shared.infoForeground],
+    ["--highlight", shared.highlight],
+    ["--highlight-foreground", shared.highlightForeground],
     ["--border", ramp.border],
     ["--input", ramp.border],
     ["--ring", ramp.ring],
     // Категориальная палитра: главный акцент, бирюзовый, синий, жёлтый, роза.
     ["--chart-1", ramp.primary],
-    ["--chart-2", status.highlight],
-    ["--chart-3", status.info],
-    ["--chart-4", status.warning],
-    ["--chart-5", status.rose],
+    ["--chart-2", shared.highlight],
+    ["--chart-3", shared.info],
+    ["--chart-4", shared.warning],
+    ["--chart-5", shared.rose],
     ["--sidebar", ramp.card],
     ["--sidebar-foreground", ramp.foreground],
     ["--sidebar-primary", ramp.primary],
@@ -503,12 +507,12 @@ export function buildThemeCss(theme: Theme): string {
   // Радиус только в :root: от режима он не зависит, а объявленный дважды
   // однажды разойдётся между светлой и тёмной.
   const light: [string, string][] = [
-    ...declarations(theme.light, STATUSES.light),
+    ...declarations(theme.light, SHARED_COLORS.light),
     ["--radius", theme.radius],
   ]
   return [
     rule(":root", light),
-    rule(".dark", declarations(theme.dark, STATUSES.dark)),
+    rule(".dark", declarations(theme.dark, SHARED_COLORS.dark)),
   ].join("\n\n")
 }
 ```
@@ -654,19 +658,18 @@ git commit -m "feat: замена блока темы между маркера�
 
 Внутри `:root` сейчас живут объяснения, зачем нужны `--info`, `--highlight` и
 категориальная палитра. Генератор затрёт их на следующей задаче, а знание
-это нужное — перенести его в `lib/design/themes.ts`, к объявлению `STATUSES`:
+это нужное — перенести его в `lib/design/themes.ts`, к объявлению
+`SHARED_COLORS`:
+
+Doc-comment у `SHARED_COLORS` уже объясняет, почему эти цвета общие для всех
+тем. Добавить к нему три строки про смысл отдельных цветов — именно они
+пропадут вместе с блоком `:root`:
 
 ```ts
-/**
- * Статусные цвета общие для всех тем: «ошибка» и «успех» означают одно и то
- * же в любом оформлении, и разводить их по темам значит завести пять
- * способов показать одну и ту же ошибку.
- *
  * info — нейтральное информирование: сообщить нужно, но это не успех и не
  * проблема; для главного действия есть primary.
  * highlight — вторичный акцент для меток и выделения сущностей, не статус.
  * rose — пятый цвет категориальной палитры графиков.
- */
 ```
 
 - [ ] **Step 2: Поставить маркеры**
