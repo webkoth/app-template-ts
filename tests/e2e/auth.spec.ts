@@ -89,6 +89,7 @@ const GUARDED = [
   { path: "/", min: "viewer" },
   { path: "/expenses", min: "viewer" },
   { path: "/docs", min: "viewer" },
+  { path: "/design", min: "viewer" },
   { path: "/users", min: "admin" },
   { path: "/audit", min: "admin" },
 ] as const
