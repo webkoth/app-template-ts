@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -32,11 +33,13 @@ export function RoleCell({ id, role }: { id: string; role: string }) {
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {ROLES.map((r) => (
-            <SelectItem key={r} value={r}>
-              {r}
-            </SelectItem>
-          ))}
+          <SelectGroup>
+            {ROLES.map((r) => (
+              <SelectItem key={r} value={r}>
+                {r}
+              </SelectItem>
+            ))}
+          </SelectGroup>
         </SelectContent>
       </Select>
       <Button type="submit" variant="ghost" size="sm" disabled={pending}>
