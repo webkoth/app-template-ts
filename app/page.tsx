@@ -3,6 +3,7 @@ import { headers } from "next/headers"
 import { requireUser } from "@/lib/auth/session"
 import { PageMain } from "@/components/page-main"
 import { EnvBadge } from "@/components/env-badge"
+import { BootstrapWarning } from "@/components/bootstrap-warning"
 import { buttonVariants } from "@/components/ui/button"
 import {
   Card,
@@ -43,12 +44,13 @@ const STEPS = [
 ]
 
 export default async function HomePage() {
-  await requireUser()
+  const user = await requireUser()
   const host = (await headers()).get("host") ?? "localhost:3000"
 
   return (
     <PageMain className="flex flex-col gap-12">
       <EnvBadge url={host} />
+      <BootstrapWarning user={user} />
 
       <section className="flex flex-col gap-4">
         <h1>Внутреннее приложение на этом шаблоне</h1>
