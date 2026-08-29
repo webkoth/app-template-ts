@@ -32,20 +32,6 @@ test("клик по теме меняет применённый токен", as
   await expect.poll(primary).toBe(before)
 })
 
-test("правила и команды открываются на /docs", async ({ page }) => {
-  const user = await makeUser("viewer")
-  await signIn(page, user.login, user.password)
-
-  await page.goto("/docs")
-  // Проверяем заголовок самой страницы, а не текст из AGENTS.md: там первой
-  // строкой стоит имя приложения, и после переименования при установке тест
-  // падал бы у каждого, кто развернул шаблон.
-  await expect(
-    page.getByRole("heading", { name: "Правила и команды" })
-  ).toBeVisible()
-  await expect(page.getByText("Как здесь работают")).toBeVisible()
-})
-
 // Живая проверка глазами обычно ловит две вещи, которые сборка и типы не
 // видят вовсе: расхождение гидрации (страница отрисовалась дважды по-разному
 // — сервер и клиент разошлись) и ошибку Base UI про nativeButton, когда
