@@ -88,6 +88,7 @@ test("после серии неудач вход временно закрыв�
 const GUARDED = [
   { path: "/", min: "viewer" },
   { path: "/expenses", min: "viewer" },
+  { path: "/docs", min: "viewer" },
   { path: "/users", min: "admin" },
   { path: "/audit", min: "admin" },
 ] as const
