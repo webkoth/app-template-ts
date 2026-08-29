@@ -1,6 +1,5 @@
 import {
   Card,
-  CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
@@ -17,11 +16,20 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { ShowcaseCategorySelect } from "./showcase-category-select"
 
 /**
  * Витрина: те же элементы, из которых собраны /expenses и /users. Смысл в
  * том, чтобы человек увидел не палитру, а рабочие состояния — включая
  * ошибку валидации и пустую таблицу, которые обычно замечают поздно.
+ *
+ * Расхождение с настоящими экранами здесь опаснее, чем кажется: агент,
+ * строящий первую фичу «как на витрине», повторит не то, а владелец
+ * выбирает тему по виду, которого в его приложении не будет. Поэтому
+ * состояния сверены буквально с app/expenses/page.tsx и expense-form.tsx:
+ * пустая таблица — строка с colSpan внутри тела таблицы, а не отдельная
+ * карточка; ошибка валидации — текст рядом с полями, а не aria-invalid,
+ * которого настоящие формы проекта не ставят никогда.
  */
 function Section({
   title,
@@ -44,9 +52,24 @@ function Section({
 }
 
 const ROWS = [
-  { date: "28.08.2026", title: "Подписка на трекер", sum: "2 490,00 ₽" },
-  { date: "21.08.2026", title: "Монитор", sum: "31 990,00 ₽" },
-  { date: "14.08.2026", title: "Курьерская доставка", sum: "450,00 ₽" },
+  {
+    date: "28.08.2026",
+    title: "Подписка на трекер",
+    category: "Софт",
+    sum: "2 490,00 ₽",
+  },
+  {
+    date: "21.08.2026",
+    title: "Монитор",
+    category: "Оборудование",
+    sum: "31 990,00 ₽",
+  },
+  {
+    date: "14.08.2026",
+    title: "Курьерская доставка",
+    category: "Командировки",
+    sum: "450,00 ₽",
+  },
 ]
 
 export function Showcase() {
@@ -74,16 +97,18 @@ export function Showcase() {
             <Input id="showcase-title" defaultValue="Подписка на трекер" />
           </div>
           <div className="flex flex-col gap-2">
+            <Label htmlFor="showcase-category">Категория</Label>
+            <ShowcaseCategorySelect />
+          </div>
+          <div className="flex flex-col gap-2">
             <Label htmlFor="showcase-amount">Сумма</Label>
-            <Input
-              id="showcase-amount"
-              aria-invalid
-              defaultValue="двенадцать"
-            />
+            <Input id="showcase-amount" defaultValue="двенадцать" />
           </div>
           <Button>Сохранить</Button>
+          <p role="alert" className="text-sm text-destructive">
+            Сумма не похожа на число
+          </p>
         </div>
-        <p className="text-sm text-destructive">Сумма не похожа на число</p>
       </Section>
 
       <Section title="Роли и статусы" note="Права: viewer, editor, admin.">
@@ -124,33 +149,54 @@ export function Showcase() {
         </div>
       </Section>
 
-      <Section title="Таблица" note="С данными и пустая — оба состояния.">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Дата</TableHead>
-              <TableHead>Назначение</TableHead>
-              <TableHead className="text-right">Сумма</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {ROWS.map((r) => (
-              <TableRow key={r.title}>
-                <TableCell>{r.date}</TableCell>
-                <TableCell>{r.title}</TableCell>
-                <TableCell className="text-right">{r.sum}</TableCell>
+      <Section
+        title="Таблица"
+        note="Оба состояния раздела — с данными и пустое, — колонки как в /expenses."
+      >
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-muted-foreground">С данными</p>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Дата</TableHead>
+                <TableHead>Назначение</TableHead>
+                <TableHead>Категория</TableHead>
+                <TableHead className="text-right">Сумма</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {ROWS.map((r) => (
+                <TableRow key={r.title}>
+                  <TableCell>{r.date}</TableCell>
+                  <TableCell>{r.title}</TableCell>
+                  <TableCell>{r.category}</TableCell>
+                  <TableCell className="text-right">{r.sum}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
 
-        <Card size="sm">
-          <CardContent>
-            <p className="text-sm text-muted-foreground">
-              Пока ничего не добавлено — заполни форму выше.
-            </p>
-          </CardContent>
-        </Card>
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-muted-foreground">Пустая</p>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Дата</TableHead>
+                <TableHead>Назначение</TableHead>
+                <TableHead>Категория</TableHead>
+                <TableHead className="text-right">Сумма</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow>
+                <TableCell colSpan={4} className="text-muted-foreground">
+                  Пока ничего не добавлено — заполни форму выше.
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </div>
       </Section>
     </div>
   )
