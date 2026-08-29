@@ -3,6 +3,7 @@ import { unstable_rethrow } from "next/navigation"
 import { getSessionUser } from "@/lib/auth/session"
 import { SiteNav } from "@/components/site-nav"
 import { ThemeProvider } from "@/components/theme-provider"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import "./globals.css"
 import { Inter } from "next/font/google"
 import { cn } from "@/lib/utils"
@@ -54,8 +55,19 @@ export default async function RootLayout({
     >
       <body className="bg-background text-foreground antialiased">
         <ThemeProvider>
-          {user ? <SiteNav user={user} /> : null}
-          {children}
+          {/*
+            Tooltip (@base-ui/react) работает и без провайдера — контекст
+            необязателен, useTooltipProviderContext возвращает undefined и
+            компонент падает на дефолтную задержку. Но тогда у каждой
+            подсказки на странице своя задержка открытия, и наведение с
+            одной на другую ощущается как заново. TooltipProvider даёт общую
+            группу на всё приложение: значение уже стоит один раз здесь, а
+            не у каждого места использования Tooltip.
+          */}
+          <TooltipProvider>
+            {user ? <SiteNav user={user} /> : null}
+            {children}
+          </TooltipProvider>
         </ThemeProvider>
       </body>
     </html>
