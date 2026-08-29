@@ -55,6 +55,7 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* theme:start — не править руками, см. npm run theme */
 :root {
     --card: oklch(1 0 0);
     --card-foreground: oklch(0.145 0 0);
@@ -73,19 +74,13 @@
     --success-foreground: oklch(0.98 0.02 152);
     --warning: oklch(0.62 0.13 70);
     --warning-foreground: oklch(0.99 0.02 90);
-    /* info — синий между нейтралью (220) и фиолетовым primary (302):
-       нейтральное информирование — сообщить нужно, но это не успех
-       и не проблема; primary — для главного действия. */
     --info: oklch(0.53 0.19 262);
     --info-foreground: oklch(0.98 0.02 262);
-    /* highlight — бирюзовый: вторичный акцент для меток и выделения сущностей,
-       не статус. */
     --highlight: oklch(0.56 0.1 197);
     --highlight-foreground: oklch(0.985 0.02 197);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
-    /* Категориальная палитра: primary, highlight, info, warning, роза. */
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -145,6 +140,7 @@
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.556 0 0);
 }
+/* theme:end */
 
 @layer base {
   * {
