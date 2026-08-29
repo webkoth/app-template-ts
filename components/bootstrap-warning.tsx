@@ -14,8 +14,9 @@ import type { SessionUser } from "@/lib/auth/session"
  * документации это уже написано трижды, но читают её не тогда, когда
  * заходят в приложение.
  *
- * Живёт в components/, а не в app/_landing/: витрину удалят вместе с
- * первой настоящей фичей, а это предупреждение обязано пережить удаление.
+ * Живёт в components/, а не рядом с витриной: страницу дизайна удалят,
+ * когда шаблон станет настоящим приложением, а это предупреждение про
+ * доступ обязано пережить удаление.
  */
 export function BootstrapWarning({ user }: { user: SessionUser }) {
   if (user.login !== env.APP_BOOTSTRAP_LOGIN) return null

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { makeUser, signIn } from "./helpers"
 
-test("лендинг показывает витрину и шаги", async ({ page }) => {
+test("лендинг показывает шаги", async ({ page }) => {
   const user = await makeUser("viewer")
   await signIn(page, user.login, user.password)
 
@@ -9,58 +9,10 @@ test("лендинг показывает витрину и шаги", async ({ 
   // data-testid, а не текст заголовка: содержимое app/page.tsx — это текст
   // конкретного приложения, и владелец волен переписать его целиком.
   await expect(page.getByTestId("steps-heading")).toBeVisible()
-  await expect(page.getByRole("button", { name: "Добавить" })).toBeVisible()
 })
 
-// Превью — единственное, ради чего на этой странице вообще есть клиентский
-// код. Если инъекция <style> перестанет работать, страница останется целой
-// на вид, и заметить это будет нечем.
-test("клик по теме меняет применённый токен", async ({ page }) => {
-  const user = await makeUser("viewer")
-  await signIn(page, user.login, user.password)
-
-  const primary = () =>
-    page.evaluate(() =>
-      getComputedStyle(document.documentElement)
-        .getPropertyValue("--primary")
-        .trim()
-    )
-
-  const before = await primary()
-  await page.getByTestId("theme-emerald").click()
-  await expect.poll(primary).not.toBe(before)
-
-  await page.getByRole("button", { name: "Вернуть тему проекта" }).click()
-  await expect.poll(primary).toBe(before)
-})
-
-// Живая проверка глазами обычно ловит две вещи, которые сборка и типы не
-// видят вовсе: расхождение гидрации (страница отрисовалась дважды по-разному
-// — сервер и клиент разошлись) и ошибку Base UI про nativeButton, когда
-// Button отрисован как ссылка (render={<Link/>}) без nativeButton={false} —
-// сообщение уходит только в консоль живого браузера, ни сборка, ни типы его
-// не видят. Слушатели вешаем до входа: гидрация лендинга происходит сразу
-// после signIn, и подписавшись позже, мы бы эту первую отрисовку пропустили.
-test("консоль браузера остаётся чистой на лендинге и после смены темы", async ({
-  page,
-}) => {
-  const errors: string[] = []
-  page.on("console", (msg) => {
-    if (msg.type() === "error") errors.push(msg.text())
-  })
-  page.on("pageerror", (err) => errors.push(String(err)))
-
-  const user = await makeUser("viewer")
-  await signIn(page, user.login, user.password)
-
-  await page.getByTestId("theme-emerald").click()
-  await page.getByRole("button", { name: "Вернуть тему проекта" }).click()
-
-  expect(errors, errors.join("\n")).toEqual([])
-})
-
-// Витрина держит таблицу и сетку карточек-метрик — как раз то, что первым
-// вылезает за край на узком экране, пока десктопный прогон об этом молчит.
+// Витрина держит сетку карточек-метрик — то, что первым вылезает за край
+// на узком экране, пока десктопный прогон об этом молчит.
 test("на мобильной ширине лендинг не даёт горизонтальной прокрутки", async ({
   page,
 }) => {
@@ -105,4 +57,16 @@ test("кнопки hero действительно ведут на свои ма
     .and(page.getByTestId("hero-docs-link"))
   await docsLink.click()
   await expect(page).toHaveURL("/docs")
+})
+
+// Тот же приём: ссылка на витрину компонентов, случайно завёрнутая в
+// Button, вела бы туда же по клику — тест на переход остался бы зелёным —
+// но перестала бы быть ссылкой для скринридера.
+test("ссылка на дизайн ведёт на /design", async ({ page }) => {
+  const user = await makeUser("viewer")
+  await signIn(page, user.login, user.password)
+
+  const designLink = page.getByRole("link").and(page.getByTestId("design-link"))
+  await designLink.click()
+  await expect(page).toHaveURL("/design")
 })

@@ -7,6 +7,7 @@ const LINKS = [
   { href: "/expenses", label: "Расходы", min: "viewer" },
   { href: "/users", label: "Пользователи", min: "admin" },
   { href: "/audit", label: "Журнал", min: "admin" },
+  { href: "/design", label: "Дизайн", min: "viewer" },
   // Ссылка нужна именно здесь: единственная ссылка на /docs с лендинга
   // осиротела бы, когда лендинг заменят настоящей главной.
   { href: "/docs", label: "Документы", min: "viewer" },
@@ -18,17 +19,25 @@ export function SiteNav({ user }: { user: SessionUser }) {
   )
   return (
     <header className="border-b border-border">
-      <nav className="mx-auto flex w-full max-w-6xl items-center gap-4 px-4 py-3">
+      {/*
+        overflow-x-auto: пункт «Дизайн» — шестой в ряду, и на 390px (нижняя
+        граница мобильного смока) ряд из ссылок, имени и «Выйти» уже не
+        помещается без переноса. flex-nowrap не даёт им обвалиться в
+        колонку — вместо этого строка скроллится сама, а не раздвигает
+        документ: shrink-0 держит подписи целыми, ml-auto на имени работает
+        как обычно, когда место есть.
+      */}
+      <nav className="mx-auto flex w-full max-w-6xl items-center gap-4 overflow-x-auto px-4 py-3">
         {visible.map((l) => (
           <Link
             key={l.href}
             href={l.href}
-            className="text-sm text-muted-foreground hover:text-foreground"
+            className="shrink-0 text-sm text-muted-foreground hover:text-foreground"
           >
             {l.label}
           </Link>
         ))}
-        <span className="ml-auto text-sm text-muted-foreground">
+        <span className="ml-auto shrink-0 text-sm text-muted-foreground">
           {user.name}
         </span>
         {/*
@@ -37,7 +46,7 @@ export function SiteNav({ user }: { user: SessionUser }) {
           он подвёл к ней курсор. GET-форма тоже не годится — браузер
           отбрасывает query-строку из action.
         */}
-        <form action={logout}>
+        <form action={logout} className="shrink-0">
           <button
             type="submit"
             className="text-sm text-muted-foreground hover:text-foreground"
