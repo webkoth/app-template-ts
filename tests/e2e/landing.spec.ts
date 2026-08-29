@@ -89,26 +89,26 @@ test("на мобильной ширине лендинг не даёт гори
   expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1)
 })
 
-// render={<Link/>} + nativeButton={false} обязаны собраться в настоящую
-// ссылку, которая ведёт по href, а не в кнопку, которая просто выглядит
-// ссылкой и никуда не кликается. Доступную роль при этом Base UI всё равно
-// ставит "button" — так и задокументировано: nativeButton={false} всегда
-// добавляет role="button", даже поверх <a> (сама библиотека прямо не
-// советует оборачивать ссылки в Button именно по этой причине). Поэтому
-// элемент ищем ролью "button" — это не ослабляет проверку: ниже проверяется
-// не роль, а то, что клик по нему на самом деле переходит по href.
+// Ищем ролью "link", а не текстом или CSS-селектором: именно роль здесь и
+// есть то, что проверяется. Ссылка, случайно завёрнутая в Button (render +
+// nativeButton), по клику вела бы туда же — тест на переход остался бы
+// зелёным, — но Base UI поверх такого render всё равно ставит role="button",
+// и для скринридера это перестаёт быть ссылкой: её нет в списке ссылок
+// страницы, её нельзя открыть в новой вкладке. Такую регрессию заметить
+// нечем, кроме проверки роли.
 test("кнопки hero действительно ведут на свои маршруты", async ({ page }) => {
   const user = await makeUser("viewer")
   await signIn(page, user.login, user.password)
 
-  await page
-    .getByRole("button", { name: "Посмотреть образцовый раздел" })
-    .click()
+  await page.getByRole("link", { name: "Посмотреть образцовый раздел" }).click()
   await expect(page).toHaveURL("/expenses")
 
   await page.goBack()
   await expect(page).toHaveURL("/")
 
-  await page.getByRole("button", { name: "Правила и команды" }).click()
+  // «Правила и команды» есть и в hero, и в подвале страницы — обе теперь
+  // настоящие ссылки, hero стоит в DOM раньше, поэтому .first() берёт именно
+  // её.
+  await page.getByRole("link", { name: "Правила и команды" }).first().click()
   await expect(page).toHaveURL("/docs")
 })

@@ -3,7 +3,7 @@ import { headers } from "next/headers"
 import { requireUser } from "@/lib/auth/session"
 import { PageMain } from "@/components/page-main"
 import { EnvBadge } from "@/components/env-badge"
-import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardDescription,
@@ -58,16 +58,12 @@ export default async function HomePage() {
           слово по любому изменению за владельцем.
         </p>
         <div className="flex flex-wrap gap-3">
-          <Button render={<Link href="/expenses" />} nativeButton={false}>
+          <Link href="/expenses" className={buttonVariants()}>
             Посмотреть образцовый раздел
-          </Button>
-          <Button
-            variant="outline"
-            render={<Link href="/docs" />}
-            nativeButton={false}
-          >
+          </Link>
+          <Link href="/docs" className={buttonVariants({ variant: "outline" })}>
             Правила и команды
-          </Button>
+          </Link>
         </div>
       </section>
 

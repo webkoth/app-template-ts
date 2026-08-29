@@ -224,9 +224,12 @@
 6. Примитивы проекта — **Base UI** (`@base-ui/react`, стиль `base-vega`),
    НЕ Radix. Примеры из обучающих данных почти всегда Radix-эпохи, не копируй
    их дословно: `asChild` в Base UI не существует, вместо него проп `render`
-   (`<Button render={<a href="…" />}>`), а `Button` в роли ссылки требует
-   `nativeButton={false}` — иначе Base UI бросает ошибку, видную только в
-   консоли живого браузера.
+   (`<Button render={<a href="…" />}>`). Ссылку, которая должна выглядеть
+   кнопкой, через `Button render` не делай: Base UI поверх `render` всё
+   равно ставит `role="button"`, и для скринридера это уже не ссылка — сама
+   документация Base UI советует не оборачивать так `<a>`. Стилизуй ссылку
+   напрямую классами `buttonVariants` из `components/ui/button.tsx`
+   (`<Link className={buttonVariants({ variant: "outline" })}>`).
 7. Не пиши компоненты shadcn по памяти. Сверяйся с реестром:
    `npx shadcn@latest docs <component>`, `search`, `view`. Индекс
    документации: https://ui.shadcn.com/llms.txt
