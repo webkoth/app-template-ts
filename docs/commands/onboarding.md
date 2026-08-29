@@ -54,6 +54,7 @@
 | имя куки сессии | `lib/auth/token.ts` |
 | имя процесса и слаг | `.github/workflows/deploy.yml`, `backup.yml` |
 | заголовки | `AGENTS.md`, `CLAUDE.md`, `README.md`, `app/layout.tsx` |
+| текст стартовой страницы | `app/page.tsx` — заголовок и абзац под ним написаны про шаблон. Общий поиск их не найдёт: слова `apptemplate` там нет, поэтому проверка переименования промолчит, а человек увидит «на этом шаблоне» на первом же экране своего приложения |
 | правило `gh` | `.claude/settings.json` |
 | имя тестовой базы | `.github/workflows/deploy.yml`, `.github/workflows/ci.yml`, `scripts/prepare-e2e-db.mjs`, `lib/env-schema.test.ts`, `tests/e2e/db-url.ts` |
 
