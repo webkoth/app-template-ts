@@ -6,7 +6,9 @@ test("лендинг показывает витрину и шаги", async ({ 
   await signIn(page, user.login, user.password)
 
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible()
-  await expect(page.getByText("Как начать")).toBeVisible()
+  // data-testid, а не текст заголовка: содержимое app/page.tsx — это текст
+  // конкретного приложения, и владелец волен переписать его целиком.
+  await expect(page.getByTestId("steps-heading")).toBeVisible()
   await expect(page.getByRole("button", { name: "Добавить" })).toBeVisible()
 })
 
@@ -75,26 +77,32 @@ test("на мобильной ширине лендинг не даёт гори
   expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1)
 })
 
-// Ищем ролью "link", а не текстом или CSS-селектором: именно роль здесь и
-// есть то, что проверяется. Ссылка, случайно завёрнутая в Button (render +
-// nativeButton), по клику вела бы туда же — тест на переход остался бы
-// зелёным, — но Base UI поверх такого render всё равно ставит role="button",
-// и для скринридера это перестаёт быть ссылкой: её нет в списке ссылок
-// страницы, её нельзя открыть в новой вкладке. Такую регрессию заметить
-// нечем, кроме проверки роли.
+// Ищем по data-testid, а не по тексту ссылки: подпись hero-кнопок — текст
+// конкретного приложения, его владелец волен переписать. Но .and() с
+// getByRole("link") сохраняет саму суть старой проверки: ссылка, случайно
+// завёрнутая в Button (render + nativeButton), по клику вела бы туда же —
+// тест на переход остался бы зелёным, — но Base UI поверх такого render
+// всё равно ставит role="button", и для скринридера это перестаёт быть
+// ссылкой: её нет в списке ссылок страницы, её нельзя открыть в новой
+// вкладке. Такую регрессию заметить нечем, кроме проверки роли.
 test("кнопки hero действительно ведут на свои маршруты", async ({ page }) => {
   const user = await makeUser("viewer")
   await signIn(page, user.login, user.password)
 
-  await page.getByRole("link", { name: "Посмотреть образцовый раздел" }).click()
+  const primaryLink = page
+    .getByRole("link")
+    .and(page.getByTestId("hero-primary-link"))
+  await primaryLink.click()
   await expect(page).toHaveURL("/expenses")
 
   await page.goBack()
   await expect(page).toHaveURL("/")
 
-  // «Правила и команды» есть и в hero, и в подвале страницы — обе теперь
-  // настоящие ссылки, hero стоит в DOM раньше, поэтому .first() берёт именно
-  // её.
-  await page.getByRole("link", { name: "Правила и команды" }).first().click()
+  // «Правила и команды» есть и в hero, и в подвале страницы — у каждой свой
+  // testid, поэтому в отличие от поиска по тексту тут не нужен .first().
+  const docsLink = page
+    .getByRole("link")
+    .and(page.getByTestId("hero-docs-link"))
+  await docsLink.click()
   await expect(page).toHaveURL("/docs")
 })

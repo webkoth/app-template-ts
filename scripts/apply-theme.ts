@@ -9,11 +9,15 @@
  * переформатировать его потом нечем.
  */
 import { readFileSync, writeFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { replaceThemeBlock } from "../lib/design/apply"
 import { buildThemeCss } from "../lib/design/css"
 import { THEMES, findTheme } from "../lib/design/themes"
 
-const GLOBALS = "app/globals.css"
+// Резолвится от расположения самого скрипта, а не от текущего каталога:
+// запуск не из корня репозитория (например, `npx tsx scripts/apply-theme.ts`
+// из другого места) иначе давал бы сырой ENOENT вместо внятного отказа.
+const GLOBALS = fileURLToPath(new URL("../app/globals.css", import.meta.url))
 
 function list(): string {
   return THEMES.map((t) => `  ${t.name.padEnd(10)} ${t.label}`).join("\n")
@@ -36,3 +40,4 @@ const css = readFileSync(GLOBALS, "utf8")
 writeFileSync(GLOBALS, replaceThemeBlock(css, buildThemeCss(theme)), "utf8")
 console.log(`Тема «${theme.label}» применена в ${GLOBALS}.`)
 console.log("Проверь глазами: npm run dev, обе темы, светлая и тёмная.")
+console.log("На контур правка уедет только через /ship.")

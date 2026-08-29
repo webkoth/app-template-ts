@@ -10,7 +10,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { readBuildInfo } from "@/lib/build-info"
 import { Showcase } from "./_landing/showcase"
 import { ThemePicker } from "./_landing/theme-picker"
 
@@ -21,9 +20,12 @@ import { ThemePicker } from "./_landing/theme-picker"
  * конкретного приложения, и правит её владелец. Правила и команды живут на
  * /docs и читаются оттуда.
  *
- * Страница удаляется вместе с разделом «Расходы», когда появляется первая
- * настоящая фича, — строка в CHECKLIST.md об этом напоминает. lib/design
- * при этом остаётся: npm run theme работает и без витрины.
+ * Страница переписывается под первую настоящую фичу — строка в
+ * CHECKLIST.md об этом напоминает. Удалить её саму нельзя: это несущий
+ * маршрут, на него ведут вход после логина (app/login/actions.ts) и
+ * requireRole при нехватке прав (lib/auth/session.ts), и на него смотрит
+ * каждый e2e. Витрина и выбор темы уходят вместе со старым содержимым,
+ * lib/design при этом остаётся: npm run theme работает и без витрины.
  */
 const STEPS = [
   {
@@ -43,7 +45,6 @@ const STEPS = [
 export default async function HomePage() {
   await requireUser()
   const host = (await headers()).get("host") ?? "localhost:3000"
-  const build = readBuildInfo()
 
   return (
     <PageMain className="flex flex-col gap-12">
@@ -58,17 +59,27 @@ export default async function HomePage() {
           слово по любому изменению за владельцем.
         </p>
         <div className="flex flex-wrap gap-3">
-          <Link href="/expenses" className={buttonVariants()}>
+          <Link
+            href="/expenses"
+            data-testid="hero-primary-link"
+            className={buttonVariants()}
+          >
             Посмотреть образцовый раздел
           </Link>
-          <Link href="/docs" className={buttonVariants({ variant: "outline" })}>
+          <Link
+            href="/docs"
+            data-testid="hero-docs-link"
+            className={buttonVariants({ variant: "outline" })}
+          >
             Правила и команды
           </Link>
         </div>
       </section>
 
       <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-medium">Как начать</h2>
+        <h2 data-testid="steps-heading" className="text-lg font-medium">
+          Как начать
+        </h2>
         <div className="grid gap-4 md:grid-cols-3">
           {STEPS.map((s) => (
             <Card key={s.title}>
@@ -105,11 +116,18 @@ export default async function HomePage() {
       </section>
 
       <footer className="border-t border-border pt-6 text-sm text-muted-foreground">
-        <Link href="/docs" className="hover:text-foreground">
+        {/*
+          Коммит уже показан в плашке сверху (EnvBadge сама зовёт
+          readBuildInfo) — здесь его не дублируем, чтобы на страницу не
+          приходилось два синхронных чтения файла сборки за один запрос.
+        */}
+        <Link
+          href="/docs"
+          data-testid="footer-docs-link"
+          className="hover:text-foreground"
+        >
           Правила и команды
         </Link>
-        <span className="mx-2">·</span>
-        <span>сборка {build.commit}</span>
       </footer>
     </PageMain>
   )
