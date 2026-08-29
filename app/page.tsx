@@ -1,75 +1,120 @@
-import { readFileSync, readdirSync } from "node:fs"
+import Link from "next/link"
 import { headers } from "next/headers"
 import { requireUser } from "@/lib/auth/session"
 import { PageMain } from "@/components/page-main"
 import { EnvBadge } from "@/components/env-badge"
-import { MarkdownView } from "@/components/markdown-view"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { readBuildInfo } from "@/lib/build-info"
+import { Showcase } from "./_landing/showcase"
+import { ThemePicker } from "./_landing/theme-picker"
 
-function readOrNote(path: string): string {
-  try {
-    return readFileSync(path, "utf8")
-  } catch {
-    return `Файл ${path} не найден.`
-  }
-}
-
-function readCommands(): { name: string; body: string }[] {
-  try {
-    return readdirSync("docs/commands")
-      .filter((f) => f.endsWith(".md"))
-      .sort()
-      .map((f) => ({
-        name: `/${f.replace(/\.md$/, "")}`,
-        body: readFileSync(`docs/commands/${f}`, "utf8"),
-      }))
-  } catch {
-    return []
-  }
-}
+/**
+ * Стартовая страница шаблона: что это, как начать и как всё выглядит.
+ *
+ * Текст ниже — обычный текст, а не чтение файлов с диска: это страница
+ * конкретного приложения, и правит её владелец. Правила и команды живут на
+ * /docs и читаются оттуда.
+ *
+ * Страница удаляется вместе с разделом «Расходы», когда появляется первая
+ * настоящая фича, — строка в CHECKLIST.md об этом напоминает. lib/design
+ * при этом остаётся: npm run theme работает и без витрины.
+ */
+const STEPS = [
+  {
+    title: "Скажи «хочу сделать…»",
+    body: "Запустится проектирование: сначала письменный дизайн и согласие, потом код. На боевом контуре это дешевле, чем непродуманная правка.",
+  },
+  {
+    title: "Доставка — командой /ship",
+    body: "Ветка, проверки, merge в main, деплой. Процесс уже описан; обход шагов ломает ровно те проверки, что стоят между правкой и людьми.",
+  },
+  {
+    title: "Сломалось — /rollback",
+    body: "Экран или расчёт возвращает предыдущая доставка за минуты. Состояние контура покажет /status, что происходит сейчас — /logs.",
+  },
+]
 
 export default async function HomePage() {
   await requireUser()
   const host = (await headers()).get("host") ?? "localhost:3000"
-  const commands = readCommands()
+  const build = readBuildInfo()
 
   return (
-    <PageMain className="flex flex-col gap-8">
+    <PageMain className="flex flex-col gap-12">
       <EnvBadge url={host} />
 
-      <section>
-        <h2 className="mb-3 text-lg font-medium">Что умеет это приложение</h2>
-        <p className="mb-3 text-sm text-muted-foreground">
-          Список возможностей ведётся в CHECKLIST.md. Чего в нём нет — того в
-          приложении нет, и строить это без решения владельца не нужно.
+      <section className="flex flex-col gap-4">
+        <h1>Внутреннее приложение на этом шаблоне</h1>
+        <p className="max-w-2xl text-sm text-muted-foreground">
+          Стек, авторизация, роли, журнал аудита, резервные копии и боевой
+          контур — уже на месте. Дальше это приложение развивают доменные
+          специалисты через ИИ-агента: разработчика в проекте нет, последнее
+          слово по любому изменению за владельцем.
         </p>
-        <MarkdownView source={readOrNote("CHECKLIST.md")} />
+        <div className="flex flex-wrap gap-3">
+          <Button render={<Link href="/expenses" />} nativeButton={false}>
+            Посмотреть образцовый раздел
+          </Button>
+          <Button
+            variant="outline"
+            render={<Link href="/docs" />}
+            nativeButton={false}
+          >
+            Правила и команды
+          </Button>
+        </div>
       </section>
 
-      <section>
-        <h2 className="mb-3 text-lg font-medium">Как здесь работают</h2>
-        <p className="mb-3 text-sm text-muted-foreground">
-          Ровно тот текст, который читает агент перед каждой правкой.
-        </p>
-        <MarkdownView source={readOrNote("AGENTS.md")} />
+      <section className="flex flex-col gap-4">
+        <h2 className="text-lg font-medium">Как начать</h2>
+        <div className="grid gap-4 md:grid-cols-3">
+          {STEPS.map((s) => (
+            <Card key={s.title}>
+              <CardHeader>
+                <CardTitle>{s.title}</CardTitle>
+                <CardDescription>{s.body}</CardDescription>
+              </CardHeader>
+            </Card>
+          ))}
+        </div>
       </section>
 
-      <section>
-        <h2 className="mb-3 text-lg font-medium">Команды</h2>
-        {commands.length === 0 ? (
+      <section className="flex flex-col gap-4">
+        <div>
+          <h2 className="text-lg font-medium">Из чего собирается интерфейс</h2>
           <p className="text-sm text-muted-foreground">
-            Каталог docs/commands не найден.
+            Те же элементы, из которых собраны разделы приложения. Новые экраны
+            выглядят так же — это не отдельная витринная вёрстка.
           </p>
-        ) : (
-          <div className="flex flex-col gap-4">
-            {commands.map((c) => (
-              <div key={c.name}>
-                <div className="mb-2 font-mono text-sm">{c.name}</div>
-                <MarkdownView source={c.body} />
-              </div>
-            ))}
-          </div>
-        )}
+        </div>
+        <Showcase />
       </section>
+
+      <section className="flex flex-col gap-4">
+        <div>
+          <h2 className="text-lg font-medium">Оформление</h2>
+          <p className="text-sm text-muted-foreground">
+            Пять готовых тем. Примерка идёт живьём и ничего не сохраняет;
+            выбранная тема вписывается в стили командой и уезжает на контур
+            одна.
+          </p>
+        </div>
+        <ThemePicker />
+      </section>
+
+      <footer className="border-t border-border pt-6 text-sm text-muted-foreground">
+        <Link href="/docs" className="hover:text-foreground">
+          Правила и команды
+        </Link>
+        <span className="mx-2">·</span>
+        <span>сборка {build.commit}</span>
+      </footer>
     </PageMain>
   )
 }
