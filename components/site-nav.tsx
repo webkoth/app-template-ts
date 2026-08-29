@@ -7,6 +7,7 @@ const LINKS = [
   { href: "/expenses", label: "Расходы", min: "viewer" },
   { href: "/users", label: "Пользователи", min: "admin" },
   { href: "/audit", label: "Журнал", min: "admin" },
+  { href: "/design", label: "Дизайн", min: "viewer" },
   // Ссылка нужна именно здесь: единственная ссылка на /docs с лендинга
   // осиротела бы, когда лендинг заменят настоящей главной.
   { href: "/docs", label: "Документы", min: "viewer" },

@@ -11,8 +11,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Showcase } from "./_landing/showcase"
-import { ThemePicker } from "./_landing/theme-picker"
 
 /**
  * Стартовая страница шаблона: что это, как начать и как всё выглядит.
@@ -97,24 +95,21 @@ export default async function HomePage() {
       <section className="flex flex-col gap-4">
         <div>
           <h2 className="text-lg font-medium">Из чего собирается интерфейс</h2>
-          <p className="text-sm text-muted-foreground">
-            Те же элементы, из которых собраны разделы приложения. Новые экраны
-            выглядят так же — это не отдельная витринная вёрстка.
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            Все компоненты, графики и пять готовых тем — на отдельной странице.
+            Там же примеряется оформление: витрина живая, и в ней видно, как
+            будут выглядеть будущие экраны этого приложения.
           </p>
         </div>
-        <Showcase />
-      </section>
-
-      <section className="flex flex-col gap-4">
         <div>
-          <h2 className="text-lg font-medium">Оформление</h2>
-          <p className="text-sm text-muted-foreground">
-            Пять готовых тем. Примерка идёт живьём и ничего не сохраняет;
-            выбранная тема вписывается в стили командой и уезжает на контур
-            одна.
-          </p>
+          <Link
+            href="/design"
+            data-testid="design-link"
+            className={buttonVariants({ variant: "outline" })}
+          >
+            Открыть страницу дизайна
+          </Link>
         </div>
-        <ThemePicker />
       </section>
 
       <footer className="border-t border-border pt-6 text-sm text-muted-foreground">
