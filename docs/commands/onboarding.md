@@ -153,8 +153,11 @@ Host <слаг>-ops
 `git push origin main` — если после шага E ничего не менялось, сделай пустой
 коммит или доставь изменения переименования.
 
-Дождись прогона:
-`gh run watch $(gh run list --branch main -L1 --json databaseId -q '.[0].databaseId') --exit-status`
+Дождись прогона так же, как в `/ship` (шаг 7): номер прогона через
+`gh run list --workflow deploy.yml --branch main -L1`, затем опрос
+`gh run view $id --json status,conclusion` отдельными короткими командами
+раз в 30 секунд, не дольше 25 минут. `gh run watch` не использовать — он
+падает по десятиминутному таймауту команды.
 
 Проверь контур: `curl -s -o /dev/null -w "%{http_code}" https://<слаг>.161.104.50.20.sslip.io`
 Ответ 200 или 307 — контур жив.
