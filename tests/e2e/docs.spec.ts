@@ -19,6 +19,8 @@ test("подсказки для работы с ИИ открываются на
   })
   await expect(guide).toContainText("/onboarding")
   await expect(guide).toContainText("$app-onboarding")
+  await expect(guide).toContainText("brainstorming")
+  await expect(guide).toContainText("новую сессию")
   await expect(guide).not.toContainText(
     /(?:\/|\$app-)(?:check|status|logs|ship|rollback)\b/
   )
