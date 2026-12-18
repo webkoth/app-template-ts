@@ -16,7 +16,7 @@ import {
  * Стартовая страница шаблона: что это, как начать и как всё выглядит.
  *
  * Текст ниже — обычный текст, а не чтение файлов с диска: это страница
- * конкретного приложения, и правит её владелец. Правила и команды живут на
+ * конкретного приложения, и правит её владелец. Правила находятся на
  * /docs и читаются оттуда.
  *
  * Страница переписывается под первую настоящую фичу — строка в
@@ -69,7 +69,7 @@ export default async function HomePage() {
             data-testid="hero-docs-link"
             className={buttonVariants({ variant: "outline" })}
           >
-            Правила и команды
+            Работа с ИИ
           </Link>
         </div>
       </section>
@@ -121,7 +121,7 @@ export default async function HomePage() {
           data-testid="footer-docs-link"
           className="hover:text-foreground"
         >
-          Правила и команды
+          Работа с ИИ
         </Link>
       </footer>
     </PageMain>

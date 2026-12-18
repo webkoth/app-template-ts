@@ -24,7 +24,7 @@ export default function GlobalError({
         </p>
         <p style={{ marginTop: "0.5rem" }}>
           Покажи специалисту этот код: {error.digest ?? "без кода"}. Подробности
-          в журнале сервера — команда /logs.
+          в журнале сервера. Попроси агента разобрать ошибку.
         </p>
       </body>
     </html>

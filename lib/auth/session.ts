@@ -70,7 +70,7 @@ export async function requireRole(min: RoleName): Promise<SessionUser> {
   if (need < 0 || has < 0 || has < need) {
     // В журнал аудита не пишем — там мутации данных, а это отказ. Но в
     // серверный лог попасть обязано: иначе о попытках обойти права не
-    // узнает никто, а посмотреть их можно только командой /logs.
+    // узнает никто, а посмотреть их можно по инструкции docs/workflows/logs.md.
     console.warn(
       `доступ отклонён: ${user.login} (${user.role}) требовалось ${min}`
     )

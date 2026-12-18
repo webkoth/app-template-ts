@@ -30,5 +30,12 @@ npm run test:e2e
 отправкой. Исключите .env, пользовательские загрузки, ключи и отчёты тестов.
 
 В предложении изменений опишите задачу, способ проверки и результат.
-Сопровождающие используют [порядок слияния](docs/commands/ship.md).
+Сопровождающие используют [порядок слияния](docs/workflows/ship.md).
 В исходном шаблоне GitHub выполняет проверки и пропускает серверные задания.
+
+## Как агент выбирает действия
+
+Единственная команда проекта описана в [инструкции первого запуска](docs/commands/onboarding.md).
+Пять внутренних процедур находятся в `docs/workflows/`. Правила выбора и пути к шести навыкам перечислены в [AGENTS.md](AGENTS.md). Проверка `node scripts/verify-agents.mjs` защищает от случайного появления дополнительных команд.
+
+Навыки адаптированы по [Superpowers 7.1.0](https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills) ([MIT](.claude/skills/LICENSE-superpowers)) и [shadcn/ui](https://github.com/shadcn-ui/ui/tree/b19754fa65a9b47d361d1c4c3d4167505fdaf41c/skills/shadcn) ([MIT](.claude/skills/shadcn/LICENSE)).
