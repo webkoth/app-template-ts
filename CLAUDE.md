@@ -5,14 +5,7 @@
 Это указатель, а не копия: копии расходятся, и через полгода никто не знает,
 какая настоящая.
 
-## Что есть только в Claude Code
-
-- **Скиллы** в `.claude/skills/`: `brainstorming` (вход в любую новую
-  функциональность), `writing-plans`, `executing-plans`,
-  `test-driven-development`, `systematic-debugging`, `shadcn`.
-- **Слэш-команды** в `.claude/commands/` — обёртки над `docs/commands/`.
-- **MCP-сервер `shadcn`** (`.mcp.json`), статус — через `/mcp`. Если MCP
-  недоступен, работают команды CLI: `npx shadcn@latest docs <component>`.
+Команды и навыки описаны в [COMMANDS.md](COMMANDS.md). Начинай с локальной работы.
 
 ## Bootstrap-Only Instructions
 

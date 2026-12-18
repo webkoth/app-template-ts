@@ -16,6 +16,7 @@
 Браузерные тесты записывают в неё учебные данные.
 
 ```bash
+node scripts/verify-agents.mjs
 npm run format
 npm run lint
 npm run typecheck
