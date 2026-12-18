@@ -40,4 +40,6 @@ const css = readFileSync(GLOBALS, "utf8")
 writeFileSync(GLOBALS, replaceThemeBlock(css, buildThemeCss(theme)), "utf8")
 console.log(`Тема «${theme.label}» применена в ${GLOBALS}.`)
 console.log("Проверь глазами: npm run dev, обе темы, светлая и тёмная.")
-console.log("На контур правка уедет только через /ship.")
+console.log(
+  "Тема изменена локально. Публикацию можно отдельно попросить у агента."
+)

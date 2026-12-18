@@ -50,7 +50,7 @@ test("кнопки hero действительно ведут на свои ма
   await page.goBack()
   await expect(page).toHaveURL("/")
 
-  // «Правила и команды» есть и в hero, и в подвале страницы — у каждой свой
+  // «Работа с ИИ» есть и в hero, и в подвале страницы — у каждой свой
   // testid, поэтому в отличие от поиска по тексту тут не нужен .first().
   const docsLink = page
     .getByRole("link")
