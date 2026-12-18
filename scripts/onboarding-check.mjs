@@ -29,9 +29,9 @@ add("GitHub CLI", gh ? "OK" : "FAIL", gh?.split("\n")[0] ?? "не найден")
 
 add("gh авторизован", version("gh auth status") ? "OK" : "WARN", "нужен для секретов и ключа деплоя")
 
-const name = version("git config --global user.name")
-const email = version("git config --global user.email")
-add("git-идентичность", name && email ? "OK" : "FAIL", name && email ? `${name} <${email}>` : "не настроена")
+const name = version("git config user.name")
+const email = version("git config user.email")
+add("git-идентичность", name && email ? "OK" : "FAIL", name && email ? "настроена" : "не настроена")
 
 add(".env", existsSync(".env") ? "OK" : "FAIL", existsSync(".env") ? "" : "скопируй из .env.example")
 
@@ -42,7 +42,7 @@ if (existsSync(".env")) {
 }
 
 const remote = version("git remote get-url origin")
-const isTemplate = remote?.includes("app-template") ?? false
+const isTemplate = /(?:^|[/:])webkoth\/app-template-ts(?:\.git)?\/?$/i.test(remote ?? "")
 add(
   "origin отвязан от шаблона",
   remote === null ? "WARN" : isTemplate ? "FAIL" : "OK",
@@ -57,7 +57,7 @@ add(
 // Соврав здесь, проверка оставит приложение с чужим именем базы и процесса.
 // Исключено то, что об этих именах *говорит*, а не использует их: сам этот
 // скрипт (содержит строку поиска), CHECKLIST.md (называет плейсхолдеры в
-// пункте «После установки»), docs/commands/onboarding.md (приводит их как
+// пункте «После установки»), docs/server-setup.md (приводит их как
 // примеры в таблице переименования) и вся docs/superpowers — план и спека
 // сборки шаблона. Без исключений проверка находила бы их вечно, строка
 // «переименование» никогда не становилась бы OK — и шаг K команды
@@ -70,7 +70,7 @@ const renamed = git
   ? version(
       "git grep -l apptemplate -- . ':!docs/superpowers'" +
         " ':!scripts/onboarding-check.mjs' ':!CHECKLIST.md'" +
-        " ':!docs/commands/onboarding.md' ':!package-lock.json'"
+        " ':!docs/server-setup.md' ':!package-lock.json'"
     )
   : null
 // Заголовок README ищется отдельно и точным шаблоном. Общий поиск его не
@@ -79,7 +79,7 @@ const renamed = git
 // «git clone …/webkoth/app-template», которые трогать как раз нельзя, и
 // проверка снова стала бы невыполнимой. Заголовок отличается от ссылок
 // началом строки, и этого достаточно.
-const heading = git ? version('git grep -l "^# app-template" -- README.md') : null
+const heading = git ? version('git grep -l "^# Своё веб-приложение на TypeScript с помощью ИИ" -- README.md') : null
 const leftovers = renamed || heading
 
 add(

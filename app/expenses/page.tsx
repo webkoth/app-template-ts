@@ -31,9 +31,8 @@ export default async function ExpensesPage() {
     <PageMain>
       <h1 className="text-xl font-medium">Расходы</h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        Образцовый раздел: по нему строятся новые фичи. Когда появится первая
-        настоящая — этот раздел удаляется, строка в CHECKLIST.md об этом
-        напоминает.
+        Здесь видна сумма всех записей и разбивка по категориям. Попробуйте
+        добавить расход на доставку, выбрав категорию «Услуги».
       </p>
 
       {canWrite ? (
