@@ -6,6 +6,7 @@
 //
 // В CI база и так одноразовая (контейнер postgres), поэтому там шаг холостой:
 // миграции накатывает сам workflow.
+import { checkTestDatabase } from "./test-database.mjs"
 import { execFileSync } from "node:child_process"
 
 try {
@@ -28,6 +29,7 @@ if (!url) {
   process.exit(1)
 }
 
+checkTestDatabase(process.env.DATABASE_URL, url)
 console.log("E2e: накатываю миграции на тестовую базу…")
 try {
   execFileSync("npx", ["prisma", "migrate", "deploy"], {

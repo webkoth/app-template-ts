@@ -139,7 +139,7 @@
 Эти файлы в проекте-доноре уже настроены под тот же стек и не содержат имени проекта:
 
 ```bash
-SRC=/Users/minas/projects/it.infrastructure
+SRC=/Users/example/projects/it.infrastructure
 cp $SRC/tsconfig.json $SRC/next.config.ts $SRC/next-env.d.ts $SRC/.nvmrc \
    $SRC/.prettierrc $SRC/.prettierignore $SRC/postcss.config.mjs \
    $SRC/vitest.config.ts $SRC/playwright.config.ts $SRC/.gitignore .
@@ -152,7 +152,7 @@ cp $SRC/tsconfig.json $SRC/next.config.ts $SRC/next-env.d.ts $SRC/.nvmrc \
 Скопировать `eslint.config.mjs` из `finflow` — там уже есть правило `no-restricted-syntax` на raw-палитру, `#hex` и `oklch(…)`:
 
 ```bash
-cp /Users/minas/projects/finflow/eslint.config.mjs .
+cp /Users/example/projects/finflow/eslint.config.mjs .
 ```
 
 - [ ] **Шаг 4: `tests/e2e/db-url.ts`**
@@ -161,7 +161,7 @@ cp /Users/minas/projects/finflow/eslint.config.mjs .
 
 ```bash
 mkdir -p tests/e2e
-cp /Users/minas/projects/it.infrastructure/tests/e2e/db-url.ts tests/e2e/db-url.ts
+cp /Users/example/projects/it.infrastructure/tests/e2e/db-url.ts tests/e2e/db-url.ts
 ```
 
 Открыть файл и заменить объяснения про разрушительные импорты панели `it.infrastructure` на общий текст: отдельная база нужна потому, что e2e создают и меняют данные, и делать это в рабочей базе нельзя. Логику не трогать.
@@ -190,15 +190,15 @@ git commit -m "chore: каркас проекта и конфигурация и
 Скопировать из `it.infrastructure` — стиль `base-mira`, базовый цвет `mist`, алиасы совпадают:
 
 ```bash
-cp /Users/minas/projects/it.infrastructure/components.json .
+cp /Users/example/projects/it.infrastructure/components.json .
 ```
 
 - [ ] **Шаг 2: `app/globals.css` и `lib/utils.ts`**
 
 ```bash
 mkdir -p app lib
-cp /Users/minas/projects/it.infrastructure/app/globals.css app/globals.css
-cp /Users/minas/projects/it.infrastructure/lib/utils.ts lib/utils.ts
+cp /Users/example/projects/it.infrastructure/app/globals.css app/globals.css
+cp /Users/example/projects/it.infrastructure/lib/utils.ts lib/utils.ts
 ```
 
 - [ ] **Шаг 3: Поставить примитивы, которые понадобятся дальше**
@@ -1025,7 +1025,7 @@ git commit -m "feat: схема данных, точка доступа к Prism
 - [ ] **Шаг 1: Скопировать модули и их тесты**
 
 ```bash
-SRC=/Users/minas/projects/it.infrastructure/lib/auth
+SRC=/Users/example/projects/it.infrastructure/lib/auth
 mkdir -p lib/auth
 cp $SRC/password.ts $SRC/password.test.ts \
    $SRC/token.ts $SRC/token.test.ts \
@@ -3315,7 +3315,7 @@ E2E не зависит от сида: данные создаются внут�
 Скопировать из донора и заменить имя базы:
 
 ```bash
-cp /Users/minas/projects/it.infrastructure/scripts/prepare-e2e-db.mjs scripts/
+cp /Users/example/projects/it.infrastructure/scripts/prepare-e2e-db.mjs scripts/
 ```
 
 Открыть файл и заменить встречающееся имя базы `itinfra` на `apptemplate`. Если скрипт в доноре завязан на что-то, чего в шаблоне нет, — оставить в нём только применение миграций к тестовой базе.
@@ -4265,7 +4265,7 @@ git commit -m "docs: README со стартовым промптом и гайд
 
 ```bash
 mkdir -p .claude
-cp -R /Users/minas/projects/finflow/.claude/skills .claude/skills
+cp -R /Users/example/projects/finflow/.claude/skills .claude/skills
 ```
 
 В шаблон переносятся: `brainstorming`, `writing-plans`, `executing-plans`,
@@ -4430,7 +4430,7 @@ PORT_FROM=3020
 PORT_TO=3099
 MIN_FREE_MB=4096      # место под сборку Next.js и node_modules
 MIN_FREE_RAM_MB=512   # чтобы не выдавить соседей в swap
-BASE_DOMAIN="161.104.50.20.sslip.io"
+BASE_DOMAIN="example.org"
 
 die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
@@ -5438,7 +5438,7 @@ ssh-keygen -t ed25519 -f ~/.ssh/<слаг>_ops -N "" -C "<слаг>-<имя>-<м
 
 ```
 Host <слаг>-ops
-    HostName 161.104.50.20
+    HostName 192.0.2.1
     User ops
     IdentityFile ~/.ssh/<слаг>_ops
 ```
@@ -5465,7 +5465,7 @@ Host <слаг>-ops
 1. Публичный ключ из шага H — в репозиторий как read-only Deploy key:
    `gh repo deploy-key add <файл> --title "<слаг>-server"`
    (ключ можно сохранить во временный файл и удалить после).
-2. `gh secret set SERVER_HOST --body "161.104.50.20"`
+2. `gh secret set SERVER_HOST --body "192.0.2.1"`
 3. Приватный ключ Actions — конвейером, **не показывая на экране**:
    `ssh <слаг>-ops sudo app-deploy-key <слаг> | gh secret set DEPLOY_SSH_KEY`
 
@@ -5477,7 +5477,7 @@ Host <слаг>-ops
 Дождись прогона:
 `gh run watch $(gh run list --branch main -L1 --json databaseId -q '.[0].databaseId') --exit-status`
 
-Проверь контур: `curl -s -o /dev/null -w "%{http_code}" https://<слаг>.161.104.50.20.sslip.io`
+Проверь контур: `curl -s -o /dev/null -w "%{http_code}" https://<слаг>.example.org`
 Ответ 200 или 307 — контур жив.
 
 Возьми пароль первого входа и передай его пользователю для владельца:

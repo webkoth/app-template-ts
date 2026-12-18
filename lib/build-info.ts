@@ -12,13 +12,15 @@ export const BUILD_INFO_PATH = "var/build-info.json"
  * Сведения о сборке. Файла нет при `next dev` — это нормально, локально
  * показывать нечего.
  *
- * Путь параметром, чтобы тесты не трогали настоящий файл: тест, который
+ * Чтение передаём функцией, чтобы тесты не трогали настоящий файл: тест, который
  * подменяет и восстанавливает глобальное состояние, однажды столкнётся с
  * параллельным прогоном или упадёт, не прибрав за собой.
  */
-export function readBuildInfo(path: string = BUILD_INFO_PATH): BuildInfo {
+export function readBuildInfo(
+  read: () => string = () => readFileSync(BUILD_INFO_PATH, "utf8")
+): BuildInfo {
   try {
-    const raw = readFileSync(path, "utf8")
+    const raw = read()
     const parsed = JSON.parse(raw) as Partial<BuildInfo>
     return {
       commit: parsed.commit ?? "unknown",

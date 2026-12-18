@@ -11,12 +11,13 @@ PORT_FROM=3020
 PORT_TO=3099
 MIN_FREE_MB=4096      # место под сборку Next.js и node_modules
 MIN_FREE_RAM_MB=512   # чтобы не выдавить соседей в swap
-BASE_DOMAIN="161.104.50.20.sslip.io"
+BASE_DOMAIN="${APP_BASE_DOMAIN:-}"
 
 die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
 [[ -n "$SLUG" ]] || die "нужен слаг приложения: app-provision <слаг>"
 [[ "$SLUG" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "слаг: латиница в нижнем регистре, цифры и дефис, 2–31 символ"
+[[ "$BASE_DOMAIN" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || die "задайте APP_BASE_DOMAIN в настройках сервера"
 [[ $EUID -eq 0 ]] || die "запускать через sudo"
 
 # --- Проверки: слаг свободен ---
@@ -63,6 +64,7 @@ trap cleanup EXIT
 DOMAIN="${SLUG}.${BASE_DOMAIN}"
 DB_PASS=$(openssl rand -hex 24)
 AUTH_SECRET=$(openssl rand -hex 32)
+FIRST_PASSWORD=$(openssl rand -hex 24)
 
 echo "Готовлю $SLUG: порт $PORT, домен $DOMAIN"
 
@@ -84,7 +86,7 @@ APP_ENV="production"
 APP_AUTH_SECRET="${AUTH_SECRET}"
 COOKIE_SECURE="true"
 APP_BOOTSTRAP_LOGIN="admin"
-APP_BOOTSTRAP_PASSWORD="admin"
+APP_BOOTSTRAP_PASSWORD="${FIRST_PASSWORD}"
 APP_BOOTSTRAP_NAME="Администратор"
 ENV
 chown deploy:deploy "/var/www/$SLUG/.env"
@@ -235,7 +237,7 @@ $(cat "/home/deploy/.ssh/${SLUG}_repo.pub")
   1. добавь ключ выше в репозиторий: Settings → Deploy keys (read-only);
   2. приватный ключ для Actions забери конвейером, не показывая на экране:
      ssh ops@<сервер> sudo app-deploy-key ${SLUG} | gh secret set DEPLOY_SSH_KEY
-  3. первый вход — admin / admin. Контур открыт снаружи, и эта пара
-     известна всем, у кого есть шаблон: смени пароль сразу после входа
-     и убери APP_BOOTSTRAP_* из /var/www/${SLUG}/.env.
+  3. передай владельцу случайный пароль первого входа из защищённого
+     файла окружения по закрытому каналу. Не печатай пароль в лог.
+     После создания личной учётной записи отключи временную.
 OUT

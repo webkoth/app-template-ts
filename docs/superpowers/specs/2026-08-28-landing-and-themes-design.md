@@ -14,7 +14,7 @@
 чтобы у владельца был выбор, а не одна навязанная палитра.
 
 Референсы: [tweakcn](https://tweakcn.com/) — готовые темы для shadcn; тюнер
-из собственного кита (`/Users/minas/projects/shadcn-example`, `app/tuner/`) —
+из собственного кита (`/Users/example/projects/shadcn-example`, `app/tuner/`) —
 приём «одна чистая функция собирает CSS, и он же показывается, и он же
 копируется».
 

@@ -1,4 +1,4 @@
-import { defineConfig, env } from "prisma/config"
+import { defineConfig } from "prisma/config"
 
 // Конфигурация Prisma CLI: миграции, интроспекция, сид. С седьмой версии
 // адрес базы в schema.prisma не задаётся — он нужен здесь.
@@ -18,7 +18,8 @@ export default defineConfig({
   datasource: {
     // Уже заданная переменная сильнее .env: подготовка тестовой базы
     // (scripts/prepare-e2e-db.mjs) передаёт сюда адрес базы e2e именно так.
-    url: env("DATABASE_URL"),
+    // generate работает до создания .env. Команды миграции сами требуют URL.
+    url: process.env.DATABASE_URL,
   },
   migrations: {
     // Раньше эта строка жила в package.json#prisma — единственное, что там
