@@ -325,7 +325,7 @@
   вручную дублировать не нужно:
 
 ```bash
-npm run format && npm run lint && npm run typecheck && npm run test
+npm run format && npm run format:check && npm run lint && npm run typecheck && npm run test
 ```
 
 - Пуш в `main` без полной связки запрещён. `npm run format` — всегда,

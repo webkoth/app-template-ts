@@ -12,7 +12,7 @@ main закончи работу отчётом о коммите. Пропущ�
    с незакоммиченными изменениями фичи — сначала создай feature-ветку:
    `git switch -c feature/<короткий-слаг>`.
 2. Проверь `node scripts/verify-agents.mjs`. Перед отправкой прогони
-   `npm run format && npm run lint && npm run typecheck && npm run test`,
+   `npm run format && npm run format:check && npm run lint && npm run typecheck && npm run test`,
    исправь падения, затем закоммить изменения, если они есть (conventional commit, описание на
    русском). `npm run format` — всегда, даже если менялись только документы.
 3. `git fetch origin && git switch main && git pull --ff-only origin main`
