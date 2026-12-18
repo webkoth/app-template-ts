@@ -41,6 +41,7 @@ jobs:
       - run: npm run test:e2e
 
   deploy:
+    if: github.repository != 'webkoth/app-template-ts' && vars.SERVER_ENABLED == 'true'
     needs: quality
     runs-on: ubuntu-latest
     concurrency: deploy

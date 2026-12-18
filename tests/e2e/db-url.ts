@@ -1,3 +1,5 @@
+import { checkTestDatabase } from "../../scripts/test-database.mjs"
+
 // Единственное место, где решается, в какую базу ходят e2e.
 // Импортируется и playwright.config.ts (задаёт окружение dev-серверу), и
 // helpers.ts (прямые запросы из тестов). Если бы каждый решал сам, сервер и
@@ -23,6 +25,7 @@ try {
  */
 export function e2eDatabaseUrl(): string {
   const e2e = process.env.DATABASE_URL_E2E
+  checkTestDatabase(process.env.DATABASE_URL, e2e)
   if (e2e) return e2e
 
   const main = process.env.DATABASE_URL

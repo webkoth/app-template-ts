@@ -53,9 +53,23 @@ describe("parseEnv", () => {
     expect(parseEnv(rest).COOKIE_SECURE).toBe(false)
   })
 
-  // Пара фиксирована решением владельца. Тест держит именно значения, а не
-  // «что-нибудь непустое»: контур, поднятый без APP_BOOTSTRAP_*, должен
-  // пускать той же парой, иначе первого входа не будет вовсе.
+  it("в production без пароля нет учебного входа", () => {
+    const prod = { ...valid, APP_ENV: "production", COOKIE_SECURE: "true" }
+    expect(parseEnv(prod).APP_BOOTSTRAP_PASSWORD).toBe("")
+    expect(
+      parseEnv({ ...prod, APP_BOOTSTRAP_PASSWORD: "" }).APP_BOOTSTRAP_PASSWORD
+    ).toBe("")
+    for (const password of ["admin", " ".repeat(16), "x".repeat(15)]) {
+      expect(() =>
+        parseEnv({ ...prod, APP_BOOTSTRAP_PASSWORD: password })
+      ).toThrow(/APP_BOOTSTRAP_PASSWORD/)
+    }
+    expect(
+      parseEnv({ ...prod, APP_BOOTSTRAP_PASSWORD: "x".repeat(16) })
+        .APP_BOOTSTRAP_PASSWORD
+    ).toHaveLength(16)
+  })
+
   it("по умолчанию заводит учётку admin/admin", () => {
     const env = parseEnv(valid)
     expect(env.APP_BOOTSTRAP_LOGIN).toBe("admin")

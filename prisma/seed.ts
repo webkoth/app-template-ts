@@ -23,7 +23,12 @@ async function main() {
 
   const login = env.APP_BOOTSTRAP_LOGIN.toLowerCase()
   const password = env.APP_BOOTSTRAP_PASSWORD
-  if (password) {
+  if (
+    local &&
+    login.trim() &&
+    password.trim() &&
+    (await prisma.user.count()) === 0
+  ) {
     await prisma.user.upsert({
       where: { login },
       update: {},
@@ -36,7 +41,7 @@ async function main() {
     })
     console.log(`Seed: учётная запись ${login} на месте`)
   } else {
-    console.log("Seed: APP_BOOTSTRAP_PASSWORD не задан, учётка не создана")
+    console.log("Seed: создание учебной учётной записи пропущено")
   }
 
   if (!local) {
