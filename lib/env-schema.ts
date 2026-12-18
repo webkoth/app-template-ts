@@ -26,7 +26,7 @@ const schema = z
     // База для e2e. Отдельная намеренно: тесты создают и меняют данные,
     // и делать это в рабочей базе нельзя.
     DATABASE_URL_E2E: z.string().optional(),
-    // Пароль учебного входа действует только локально.
+    // Пароль по умолчанию действует только локально.
     APP_BOOTSTRAP_LOGIN: z.string().default("admin"),
     APP_BOOTSTRAP_PASSWORD: z.string().optional(),
     APP_BOOTSTRAP_NAME: z.string().default("Администратор"),

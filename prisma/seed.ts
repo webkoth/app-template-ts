@@ -41,7 +41,7 @@ async function main() {
     })
     console.log(`Seed: учётная запись ${login} на месте`)
   } else {
-    console.log("Seed: создание учебной учётной записи пропущено")
+    console.log("Seed: создание учётной записи администратора пропущено")
   }
 
   if (!local) {

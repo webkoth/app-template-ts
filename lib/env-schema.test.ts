@@ -53,7 +53,7 @@ describe("parseEnv", () => {
     expect(parseEnv(rest).COOKIE_SECURE).toBe(false)
   })
 
-  it("в production без пароля нет учебного входа", () => {
+  it("в production без пароля вход по умолчанию отключён", () => {
     const prod = { ...valid, APP_ENV: "production", COOKIE_SECURE: "true" }
     expect(parseEnv(prod).APP_BOOTSTRAP_PASSWORD).toBe("")
     expect(
