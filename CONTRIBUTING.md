@@ -18,6 +18,7 @@
 ```bash
 node scripts/verify-agents.mjs
 npm run format
+npm run format:check
 npm run lint
 npm run typecheck
 npm test
